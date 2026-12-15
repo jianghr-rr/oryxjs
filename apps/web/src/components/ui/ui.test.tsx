@@ -105,6 +105,8 @@ describe("Linear UI primitives and layout components", () => {
       </ThemeProvider>,
     );
     expect(navHtml).toContain("oryxjs");
+    expect(navHtml).toContain('width="20"');
+    expect(navHtml).toContain('height="20"');
     expect(navHtml).not.toContain("bg-neutral-950");
   });
 });
