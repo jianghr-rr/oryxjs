@@ -18,6 +18,8 @@ export function Navbar() {
           className="inline-flex items-center gap-2.5 text-[15px] font-[590] tracking-[-0.015em] text-text-primary transition hover:opacity-85"
         >
           <svg
+            width={20}
+            height={20}
             viewBox="0 0 20 20"
             fill="none"
             className="size-5 shrink-0 text-text-primary"

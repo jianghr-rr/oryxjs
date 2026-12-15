@@ -4,6 +4,9 @@ import type { ReactNode } from "react";
 import { getThemeInitScript, ThemeProvider } from "~/lib/theme";
 import appCss from "~/styles/app.css?url";
 
+const CRITICAL_THEME_CSS =
+  'html[data-theme="dark"]{background-color:#08090a;color:#f7f8f8}html[data-theme="light"]{background-color:#ffffff;color:#282a30}';
+
 export interface RouterContext {
   readonly queryClient: QueryClient;
 }
@@ -16,6 +19,7 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       { title: "oryxjs — AI Agent 运行时底座" },
     ],
     links: [{ rel: "stylesheet", href: appCss }],
+    styles: [{ children: CRITICAL_THEME_CSS }],
     scripts: [{ children: getThemeInitScript() }],
   }),
   component: RootComponent,
