@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ConsoleRouteImport } from './routes/console'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as InfoRouteImport } from './routes/info'
 import { Route as MetricsRouteImport } from './routes/metrics'
@@ -18,6 +19,11 @@ import { Route as ApiV1PingRouteImport } from './routes/api/v1/ping'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ConsoleRoute = ConsoleRouteImport.update({
+  id: '/console',
+  path: '/console',
   getParentRoute: () => rootRouteImport,
 } as any)
 const HealthRoute = HealthRouteImport.update({
@@ -43,6 +49,7 @@ const ApiV1PingRoute = ApiV1PingRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/console': typeof ConsoleRoute
   '/health': typeof HealthRoute
   '/info': typeof InfoRoute
   '/metrics': typeof MetricsRoute
@@ -50,6 +57,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/console': typeof ConsoleRoute
   '/health': typeof HealthRoute
   '/info': typeof InfoRoute
   '/metrics': typeof MetricsRoute
@@ -58,6 +66,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/console': typeof ConsoleRoute
   '/health': typeof HealthRoute
   '/info': typeof InfoRoute
   '/metrics': typeof MetricsRoute
@@ -65,14 +74,23 @@ export interface FileRoutesById {
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/health' | '/info' | '/metrics' | '/api/v1/ping'
+  fullPaths:
+    '/' | '/console' | '/health' | '/info' | '/metrics' | '/api/v1/ping'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/health' | '/info' | '/metrics' | '/api/v1/ping'
-  id: '__root__' | '/' | '/health' | '/info' | '/metrics' | '/api/v1/ping'
+  to: '/' | '/console' | '/health' | '/info' | '/metrics' | '/api/v1/ping'
+  id:
+    | '__root__'
+    | '/'
+    | '/console'
+    | '/health'
+    | '/info'
+    | '/metrics'
+    | '/api/v1/ping'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ConsoleRoute: typeof ConsoleRoute
   HealthRoute: typeof HealthRoute
   InfoRoute: typeof InfoRoute
   MetricsRoute: typeof MetricsRoute
@@ -86,6 +104,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/console': {
+      id: '/console'
+      path: '/console'
+      fullPath: '/console'
+      preLoaderRoute: typeof ConsoleRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/health': {
@@ -121,6 +146,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ConsoleRoute: ConsoleRoute,
   HealthRoute: HealthRoute,
   InfoRoute: InfoRoute,
   MetricsRoute: MetricsRoute,
