@@ -18,5 +18,15 @@ export default defineConfig({
     host,
     port,
   },
-  plugins: [tailwindcss(), tanstackStart(), viteReact()],
+  plugins: [
+    tailwindcss(),
+    tanstackStart({
+      server: {
+        build: {
+          inlineCss: true,
+        },
+      },
+    }),
+    viteReact(),
+  ],
 });

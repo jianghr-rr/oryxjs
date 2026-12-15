@@ -63,13 +63,29 @@ const requestLoggerMiddleware = async (request, next) => {
   }
 };
 
+const clientDir = resolve(appRoot, "dist/client");
+const immutableAssetsMiddleware = staticMiddleware({
+  dir: clientDir,
+  maxAge: 31_536_000,
+  immutable: true,
+});
+const staticFallbackMiddleware = staticMiddleware({ dir: clientDir });
+
+const staticAssetsMiddleware = async (request, next) => {
+  const url = new URL(request.url);
+  if (url.pathname.startsWith("/assets/")) {
+    return immutableAssetsMiddleware(request, next);
+  }
+  return staticFallbackMiddleware(request, next);
+};
+
 const server = serve({
   port,
   hostname,
   silent: true,
   gracefulShutdown: false,
   fetch: fetchHandler,
-  middleware: [requestLoggerMiddleware, staticMiddleware({ dir: resolve(appRoot, "dist/client") })],
+  middleware: [requestLoggerMiddleware, staticAssetsMiddleware],
 });
 
 await server.ready();
