@@ -1,0 +1,264 @@
+name: Deploy oryxjs
+
+# 腾讯云单机部署链路（Walking Skeleton）：
+#   quality (pnpm verify, main only) → deploy (scp 源码 → 云主机 BuildKit docker build → 127.0.0.1:3020:3000 → 轮询 /health)
+#
+# 触发条件与守卫：
+#   - push 到 main（受 paths 过滤）
+#   - workflow_dispatch 手动触发（可选 clear_cache 清空服务器 BuildKit 缓存）
+#   - quality 与 deploy 均限制仅 refs/heads/main 可执行
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "apps/web/**"
+      - "packages/**"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "turbo.json"
+      - "Dockerfile"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+    inputs:
+      clear_cache:
+        description: "Clear Docker build cache on server before build (slow full rebuild)"
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: deploy-oryxjs-tencent-cloud
+  cancel-in-progress: false
+
+env:
+  IMAGE_NAME: oryxjs
+  CONTAINER_NAME: oryxjs
+  HOST_PORT: "3020"
+  CONTAINER_PORT: "3000"
+  REMOTE_DIR: /opt/oryxjs
+  CLEAR_CACHE: ${{ github.event_name == 'workflow_dispatch' && inputs.clear_cache || false }}
+
+jobs:
+  quality:
+    name: quality · verify
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Run verification gate
+        run: pnpm verify
+
+  deploy:
+    name: deploy · build-on-server
+    needs: quality
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute image tag
+        id: tags
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          echo "image_tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "image_ref=${IMAGE_NAME}:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "clear_cache=${CLEAR_CACHE}" >> "$GITHUB_OUTPUT"
+
+      - name: Pack build context
+        run: |
+          set -euo pipefail
+          tar -czf /tmp/oryxjs-build-context.tgz \
+            --exclude='./.git' \
+            --exclude='./node_modules' \
+            --exclude='**/node_modules' \
+            --exclude='**/dist' \
+            --exclude='**/.output' \
+            --exclude='**/.tanstack' \
+            --exclude='**/coverage' \
+            --exclude='**/.turbo' \
+            --exclude='./.venv-speckit' \
+            --exclude='./.oryxjs' \
+            --exclude='./.specify' \
+            --exclude='./.agents' \
+            --exclude='./.claude' \
+            --exclude='./docs' \
+            --exclude='./specs' \
+            --exclude='./deploy' \
+            --exclude='./tools' \
+            --exclude='./.env' \
+            --exclude='./.env.*' \
+            .
+          ls -lh /tmp/oryxjs-build-context.tgz
+
+      - name: Render .env from secrets
+        env:
+          ORYX_LOG_LEVEL: ${{ secrets.ORYX_LOG_LEVEL }}
+          # 预留后续 ORYX_* 密钥位（配置了对应 GitHub Secret 时才会写入，不在命令行暴露）
+          ORYX_OPENAI_API_KEY: ${{ secrets.ORYX_OPENAI_API_KEY }}
+          ORYX_ANTHROPIC_API_KEY: ${{ secrets.ORYX_ANTHROPIC_API_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          LOG_LEVEL_VALUE="${ORYX_LOG_LEVEL:-info}"
+          {
+            printf 'NODE_ENV=production\n'
+            printf 'HOST=0.0.0.0\n'
+            printf 'PORT=%s\n' "${CONTAINER_PORT}"
+            printf 'LOG_LEVEL=%s\n' "${LOG_LEVEL_VALUE}"
+            [ -n "${ORYX_OPENAI_API_KEY:-}" ] && printf 'OPENAI_API_KEY=%s\n' "${ORYX_OPENAI_API_KEY}"
+            [ -n "${ORYX_ANTHROPIC_API_KEY:-}" ] && printf 'ANTHROPIC_API_KEY=%s\n' "${ORYX_ANTHROPIC_API_KEY}"
+          } > oryxjs.env
+          chmod 600 oryxjs.env
+
+      - name: Setup SSH key
+        env:
+          TENCENT_SSH_HOST: ${{ secrets.TENCENT_SSH_HOST }}
+          TENCENT_SSH_PORT: ${{ secrets.TENCENT_SSH_PORT }}
+          TENCENT_SSH_USER: ${{ secrets.TENCENT_SSH_USER }}
+          TENCENT_SSH_KEY: ${{ secrets.TENCENT_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${TENCENT_SSH_HOST:?TENCENT_SSH_HOST secret is required}"
+          : "${TENCENT_SSH_USER:?TENCENT_SSH_USER secret is required}"
+          : "${TENCENT_SSH_KEY:?TENCENT_SSH_KEY secret is required}"
+          SSH_PORT="${TENCENT_SSH_PORT:-22}"
+          if ! [[ "${SSH_PORT}" =~ ^[0-9]+$ ]] || [ "${SSH_PORT}" -lt 1 ] || [ "${SSH_PORT}" -gt 65535 ]; then
+            echo "::error::TENCENT_SSH_PORT must be an integer between 1 and 65535 (got '${SSH_PORT}')" >&2
+            exit 1
+          fi
+          mkdir -p ~/.ssh
+          printf '%s\n' "${TENCENT_SSH_KEY}" > ~/.ssh/tencent_key
+          chmod 600 ~/.ssh/tencent_key
+          printf 'Host tencent\n  HostName %s\n  Port %s\n  User %s\n  IdentityFile ~/.ssh/tencent_key\n  StrictHostKeyChecking no\n  UserKnownHostsFile /dev/null\n  ServerAliveInterval 30\n  ServerAliveCountMax 120\n  LogLevel ERROR\n' \
+            "${TENCENT_SSH_HOST}" "${SSH_PORT}" "${TENCENT_SSH_USER}" > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+
+      - name: Ship .env and source to server
+        run: |
+          set -euo pipefail
+          ssh tencent "mkdir -p '${{ env.REMOTE_DIR }}/build' '${{ env.REMOTE_DIR }}/data'"
+          scp oryxjs.env "tencent:${{ env.REMOTE_DIR }}/.env"
+          scp /tmp/oryxjs-build-context.tgz "tencent:${{ env.REMOTE_DIR }}/build/context.tgz"
+          ssh tencent "chmod 600 '${{ env.REMOTE_DIR }}/.env'"
+
+      - name: Build and run on server
+        run: |
+          set -euo pipefail
+          ssh tencent bash -s <<EOF
+            set -euo pipefail
+            REMOTE_DIR='${{ env.REMOTE_DIR }}'
+            IMAGE_NAME='${{ env.IMAGE_NAME }}'
+            IMAGE_REF='${{ steps.tags.outputs.image_ref }}'
+            CONTAINER_NAME='${{ env.CONTAINER_NAME }}'
+            HOST_PORT='${{ env.HOST_PORT }}'
+            CONTAINER_PORT='${{ env.CONTAINER_PORT }}'
+            CLEAR_CACHE='${{ env.CLEAR_CACHE }}'
+            BUILD_DIR="\${REMOTE_DIR}/build/src"
+            DATA_DIR="\${REMOTE_DIR}/data"
+
+            export DOCKER_BUILDKIT=1
+
+            if [ "\${CLEAR_CACHE}" = "true" ]; then
+              echo "------ clear Docker build cache (requested) ------"
+              docker builder prune -af
+              docker image prune -f || true
+            fi
+
+            echo "------ extract build context ------"
+            rm -rf "\${BUILD_DIR}"
+            mkdir -p "\${BUILD_DIR}"
+            tar -xzf "\${REMOTE_DIR}/build/context.tgz" -C "\${BUILD_DIR}"
+
+            echo "------ docker build \${IMAGE_REF} (BuildKit) ------"
+            cd "\${BUILD_DIR}"
+            if [ "\${CLEAR_CACHE}" = "true" ]; then
+              docker build \
+                --no-cache \
+                -f Dockerfile \
+                -t "\${IMAGE_REF}" \
+                .
+            elif docker image inspect "\${IMAGE_NAME}:latest" >/dev/null 2>&1; then
+              docker build \
+                --cache-from "\${IMAGE_NAME}:latest" \
+                -f Dockerfile \
+                -t "\${IMAGE_REF}" \
+                .
+            else
+              docker build \
+                -f Dockerfile \
+                -t "\${IMAGE_REF}" \
+                .
+            fi
+
+            docker image tag "\${IMAGE_REF}" "\${IMAGE_NAME}:latest"
+
+            echo "------ replace container \${CONTAINER_NAME} ------"
+            docker rm -f "\${CONTAINER_NAME}" 2>/dev/null || true
+
+            docker run -d \
+              --name "\${CONTAINER_NAME}" \
+              -p "127.0.0.1:\${HOST_PORT}:\${CONTAINER_PORT}" \
+              -v "\${DATA_DIR}:/app/.oryxjs" \
+              --env-file "\${REMOTE_DIR}/.env" \
+              --restart unless-stopped \
+              "\${IMAGE_REF}"
+
+            echo "------ cleanup build context and dangling images ------"
+            rm -rf "\${BUILD_DIR}" "\${REMOTE_DIR}/build/context.tgz"
+            docker image prune -f || true
+          EOF
+
+      - name: Wait for health on server
+        run: |
+          set -euo pipefail
+          ssh tencent \
+            HOST_PORT='${{ env.HOST_PORT }}' \
+            CONTAINER_NAME='${{ env.CONTAINER_NAME }}' \
+            bash -s <<'EOF'
+            set -euo pipefail
+            for i in $(seq 1 30); do
+              if curl -fsS -o /dev/null "http://127.0.0.1:${HOST_PORT}/health"; then
+                echo "------ oryxjs healthy on attempt #$i ------"
+                exit 0
+              fi
+              if [ "$i" -eq 30 ]; then
+                echo "------ /health did not become healthy within 60s (leaving container for inspection) ------"
+                docker ps -a --filter "name=${CONTAINER_NAME}"
+                docker logs --tail=200 "${CONTAINER_NAME}" || true
+                exit 1
+              fi
+              echo "waiting for /health (#$i)..."
+              sleep 2
+            done
+          EOF
+
+      - name: Cleanup local secrets
+        if: always()
+        run: |
+          rm -f oryxjs.env ~/.ssh/tencent_key ~/.ssh/config /tmp/oryxjs-build-context.tgz
