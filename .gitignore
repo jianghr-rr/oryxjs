@@ -1,6 +1,9 @@
 # Project-local Spec Kit virtual environment (recreate via tools/spec-kit/README.md)
 .venv-speckit/
 
+# Local runtime workspace data
+.oryxjs/
+
 # Secrets & environment files
 .env
 .env.*

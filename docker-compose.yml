@@ -1,0 +1,28 @@
+# oryxjs 本地镜像验证与单机快速自托管配置
+#
+# 用法：
+#   docker compose up -d --build
+#   # 自定义宿主机端口（例如映射 3020）：
+#   PORT=3020 docker compose up -d --build
+
+name: oryxjs
+
+services:
+  oryxjs:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: oryxjs:local
+    container_name: oryxjs
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+    ports:
+      - "${PORT:-3000}:3000"
+    volumes:
+      - ./.oryxjs:/app/.oryxjs
