@@ -1,6 +1,7 @@
 import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRouteWithContext, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import type { ReactNode } from "react";
+import { getThemeInitScript, ThemeProvider } from "~/lib/theme";
 import appCss from "~/styles/app.css?url";
 
 export interface RouterContext {
@@ -12,9 +13,10 @@ export const Route = createRootRouteWithContext<RouterContext>()({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "oryxjs — AI Agent Harness OS" },
+      { title: "oryxjs — AI Agent 运行时底座" },
     ],
     links: [{ rel: "stylesheet", href: appCss }],
+    scripts: [{ children: getThemeInitScript() }],
   }),
   component: RootComponent,
 });
@@ -23,20 +25,22 @@ function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   return (
     <QueryClientProvider client={queryClient}>
-      <RootDocument>
-        <Outlet />
-      </RootDocument>
+      <ThemeProvider>
+        <RootDocument>
+          <Outlet />
+        </RootDocument>
+      </ThemeProvider>
     </QueryClientProvider>
   );
 }
 
 function RootDocument({ children }: { readonly children: ReactNode }) {
   return (
-    <html lang="en">
+    <html lang="zh-CN" suppressHydrationWarning>
       <head>
         <HeadContent />
       </head>
-      <body className="min-h-screen bg-neutral-950 text-neutral-100 antialiased">
+      <body className="min-h-screen bg-bg-primary text-text-primary antialiased">
         {children}
         <Scripts />
       </body>
