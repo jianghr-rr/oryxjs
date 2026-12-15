@@ -2,7 +2,7 @@ import { type QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRootRouteWithContext, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { getThemeInitScript, ThemeProvider } from "~/lib/theme";
-import appCss from "~/styles/app.css?url";
+import "~/styles/app.css";
 
 const CRITICAL_THEME_CSS =
   'html[data-theme="dark"]{background-color:#08090a;color:#f7f8f8}html[data-theme="light"]{background-color:#ffffff;color:#282a30}';
@@ -18,10 +18,10 @@ export const Route = createRootRouteWithContext<RouterContext>()({
       { name: "viewport", content: "width=device-width, initial-scale=1" },
       { title: "oryxjs — AI Agent 运行时底座" },
     ],
-    links: [{ rel: "stylesheet", href: appCss }],
     styles: [{ children: CRITICAL_THEME_CSS }],
     scripts: [{ children: getThemeInitScript() }],
   }),
+  shellComponent: RootDocument,
   component: RootComponent,
 });
 
@@ -30,9 +30,7 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
-        <RootDocument>
-          <Outlet />
-        </RootDocument>
+        <Outlet />
       </ThemeProvider>
     </QueryClientProvider>
   );
