@@ -28,8 +28,16 @@ import {
   type PrometheusMetricFamily,
   probeApiPing,
 } from "~/lib/console-api";
+import { requireSession } from "~/lib/require-session";
+import { getSession } from "~/server/session";
 
 export const Route = createFileRoute("/console")({
+  beforeLoad: async () => {
+    const session = await getSession();
+    return {
+      session: requireSession({ session, redirectTo: "/console" }),
+    };
+  },
   component: ConsolePage,
 });
 

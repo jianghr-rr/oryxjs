@@ -1,3 +1,4 @@
+import { UserMenu } from "~/components/layout/user-menu";
 import { Badge } from "~/components/ui/badge";
 import { ThemeToggle } from "~/components/ui/theme-toggle";
 
@@ -53,12 +54,17 @@ export function Navbar() {
             <a
               key={item.href}
               href={item.href}
-              className="inline-flex h-8 items-center rounded-full px-3 text-[13px] font-[510] text-text-tertiary transition duration-[160ms] hover:bg-bg-translucent-hover hover:text-text-primary"
+              className={
+                item.href === "/console"
+                  ? "inline-flex h-8 items-center rounded-full px-3 text-[13px] font-[510] text-text-tertiary transition duration-[160ms] hover:bg-bg-translucent-hover hover:text-text-primary"
+                  : "hidden h-8 items-center rounded-full px-3 text-[13px] font-[510] text-text-tertiary transition duration-[160ms] hover:bg-bg-translucent-hover hover:text-text-primary sm:inline-flex"
+              }
             >
               {item.label}
             </a>
           ))}
-          <span className="mx-1.5 h-4 w-px bg-border-primary" aria-hidden="true" />
+          <span className="mx-1 h-4 w-px bg-border-primary" aria-hidden="true" />
+          <UserMenu />
           <ThemeToggle />
         </nav>
       </div>

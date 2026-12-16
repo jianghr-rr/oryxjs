@@ -3,7 +3,15 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", ".output/**"]
+      "outputs": ["dist/**", ".output/**", "src/generated/**"]
+    },
+    "@oryxjs/storage#typecheck": {
+      "dependsOn": ["build", "^build"],
+      "outputs": []
+    },
+    "@oryxjs/storage#test": {
+      "dependsOn": ["build", "^build"],
+      "outputs": []
     },
     "typecheck": {
       "dependsOn": ["^build"],

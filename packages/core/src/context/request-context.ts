@@ -9,6 +9,7 @@ export interface ProfileContext {
 export interface RequestContext {
   readonly traceId: string;
   readonly profile?: ProfileContext;
+  readonly userId?: string;
 }
 
 const requestContextStorage = new AsyncLocalStorage<RequestContext>();
@@ -18,12 +19,17 @@ export function createTraceId(): string {
 }
 
 export function runWithRequestContext<T>(
-  input: { readonly traceId?: string; readonly profile?: ProfileContext },
+  input: {
+    readonly traceId?: string;
+    readonly profile?: ProfileContext;
+    readonly userId?: string;
+  },
   fn: () => T,
 ): T {
   const context: RequestContext = {
     traceId: input.traceId ?? createTraceId(),
     ...(input.profile !== undefined ? { profile: input.profile } : {}),
+    ...(input.userId !== undefined ? { userId: input.userId } : {}),
   };
   return requestContextStorage.run(context, fn);
 }
