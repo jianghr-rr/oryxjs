@@ -45,7 +45,7 @@
 
 - 核心阶段**必须（MUST）**持久化 Session 状态、长期记忆（`MEMORY.md`）以及 `llm_calls` / `tool_invocations` 审计表。
 - 写入审计记录前**必须（MUST）**对敏感参数执行脱敏，**严禁（MUST NOT）**伪造 token 用量、耗时或成功状态。
-- 本地 SQLite 表结构变更**必须（MUST）**通过显式、可追踪的迁移脚本管理，**严禁（MUST NOT）**在运行时隐式同步或静默改写表结构。
+- PostgreSQL 数据库表结构变更**必须（MUST）**统一在 `packages/storage`（`@oryxjs/storage`）中通过 Prisma 7 显式迁移工作流（`prisma migrate dev` 生成版本化 SQL 迁移文件并提交仓库，目标环境以独立步骤执行 `prisma migrate deploy`）管理，**严禁（MUST NOT）**在运行时执行 `db push`、应用容器启动自动迁移或任何隐式同步/静默改写表结构行为。
 - **理由**：确保排障可追溯、行为可审计、状态不因重启丢失。
 
 ### VI. 每个用户故事都可演示、可检查
@@ -65,11 +65,11 @@
 
 ## Architecture & Technology Stack Constraints
 
-- **运行时与模块规范**：**必须（MUST）**使用 **Node.js >= 22.13** 与全仓 ESM（`"type": "module"`）。`packages/*` 面向 Node.js 服务端运行，不强求兼容 Browser 或 Edge 运行时，避免牺牲文件系统、Shell、SQLite 与 MCP stdio 能力。
+- **运行时与模块规范**：**必须（MUST）**使用 **Node.js >= 22.13** 与全仓 ESM（`"type": "module"`）。`packages/*` 面向 Node.js 服务端运行，不强求兼容 Browser 或 Edge 运行时，避免牺牲文件系统、Shell、PostgreSQL 原生 TCP 连接池（`pg`）与 MCP stdio 能力。
 - **包管理与 Monorepo**：**必须（MUST）**使用 **pnpm**（在根 `package.json` 锁定 `packageManager`，通过 `allowBuilds` 显式管控原生依赖安装脚本，**严禁（MUST NOT）**使用 npm 或 yarn），配合 **Turborepo** 统一编排 `build`、`lint`、`typecheck` 与 `test`。
 - **TypeScript 严格性**：**必须（MUST）**开启 `strict: true` 与 `noUncheckedIndexedAccess: true`，**严禁（MUST NOT）**隐式 `any` 与未处理的悬空 Promise（floating promises）。所有外部输入（HTTP 请求、Tool 参数、配置文件、`AGENT.md` frontmatter 等）**必须（MUST）**使用 **Zod** 进行运行时校验并派生 TypeScript 类型。
 - **Web 应用层**：`apps/web` **必须（MUST）**基于 **TanStack Start**（React 19 + TanStack Router / Query + Vite + Tailwind CSS v4）构建，承担 Web 管理台与 HTTP/REST 接入职责。
-- **存储与上下文透传**：持久化**必须（MUST）**采用本地 SQLite（配合显式迁移脚本）与工作区文件系统（`.oryxjs/`）；跨异步调用的请求上下文（如 `traceId`、`ProfileContext`）**必须（MUST）**使用 Node.js 原生 `AsyncLocalStorage` 透传。
+- **存储与上下文透传**：关系型持久化**必须（MUST）**采用 **PostgreSQL + Prisma 7**（`prisma-client` ESM 生成器 + `@prisma/adapter-pg` + `pg`，统一由 `packages/storage` 管理），所有 Schema 变更**必须（MUST）**通过显式迁移文件管理，且运行时连接池凭据（`DATABASE_URL`）与直连迁移凭据（`DIRECT_URL`）**必须（MUST）**分离（`DIRECT_URL` **严禁（MUST NOT）**进入生产应用容器运行时环境）；本地开发通过 Docker Compose 提供 `postgres:16-alpine`，生产对接外部托管 PostgreSQL；工作区文件（如 `AGENT.md`、`MEMORY.md`）继续持久化于工作区文件系统（`.oryxjs/`）；跨异步调用的请求上下文（如 `traceId`、`ProfileContext`）**必须（MUST）**使用 Node.js 原生 `AsyncLocalStorage` 透传。
 - **测试、代码规范与可观测性**：
   - 单元测试与集成测试（`test:integration`）**必须（MUST）**统一使用 **Vitest**。
   - 格式化、Lint、import 排序与基础安全规则**必须（MUST）**统一使用 **Biome**（**严禁（MUST NOT）**混用 ESLint 或 Prettier），配合 `tsc --noEmit` 作为严格类型门禁。
@@ -94,4 +94,4 @@
   - **PATCH**：措辞澄清、排版修正或不影响语义的细节完善。
 - **日常执行指引**：本地开发、Git Hooks 与 PR 操作细则参见 `docs/Contributing.md`，Spec Kit 工具链使用参见 `tools/spec-kit/README.md`。
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-11-25
+**Version**: 2.0.0 | **Ratified**: 2026-11-25 | **Last Amended**: 2026-12-15

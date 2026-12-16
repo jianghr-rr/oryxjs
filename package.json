@@ -18,7 +18,10 @@
     "lint:fix": "biome check --write .",
     "check": "biome check .",
     "audit": "pnpm audit --audit-level=high",
-    "verify": "pnpm check && pnpm typecheck && pnpm test && pnpm audit"
+    "verify": "pnpm check && pnpm typecheck && pnpm test && pnpm audit",
+    "db:generate": "pnpm --filter @oryxjs/storage db:generate",
+    "db:migrate": "pnpm --filter @oryxjs/storage db:migrate",
+    "db:deploy": "pnpm --filter @oryxjs/storage db:deploy"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",

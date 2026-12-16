@@ -26,3 +26,26 @@ services:
       - "${PORT:-3000}:3000"
     volumes:
       - ./.oryxjs:/app/.oryxjs
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: oryxjs-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-oryxjs}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-oryxjs}
+      POSTGRES_DB: ${POSTGRES_DB:-oryxjs}
+    ports:
+      # Bind to loopback only for local dev and explicit CLI migrations
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - oryxjs-postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-oryxjs} -d ${POSTGRES_DB:-oryxjs}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  oryxjs-postgres-data:
+    name: oryxjs-postgres-data
