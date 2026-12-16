@@ -1,6 +1,7 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createLogger } from "@oryxjs/core";
+import { disconnectDb } from "@oryxjs/storage";
 import { serve } from "srvx/node";
 import { staticMiddleware } from "srvx/static";
 
@@ -118,6 +119,7 @@ async function shutdown(signal) {
 
   try {
     await server.close();
+    await disconnectDb();
     clearTimeout(forceTimer);
     logger.info({ signal }, "server_stopped");
     process.exit(0);
