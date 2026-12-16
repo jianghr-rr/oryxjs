@@ -11,6 +11,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
+import { UserMenu } from "~/components/layout/user-menu";
 import { Badge } from "~/components/ui/badge";
 import { Button } from "~/components/ui/button";
 import { Drawer } from "~/components/ui/dialog";
@@ -202,6 +203,7 @@ export function ConsoleShell({
           <div className="flex shrink-0 items-center gap-2">
             {actions}
             <span className="h-4 w-px bg-border-primary" aria-hidden="true" />
+            <UserMenu />
             <ThemeToggle />
           </div>
         </header>

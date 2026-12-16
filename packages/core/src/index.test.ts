@@ -4,6 +4,7 @@ import { z } from "zod";
 import {
   createLogger,
   createSuccessResponse,
+  getRequestContext,
   getTraceId,
   mapErrorToApiResponse,
   OryxError,
@@ -60,5 +61,17 @@ describe("@oryxjs/core smoke tests", () => {
     );
     expect(domainErr.status).toBe(404);
     expect(domainErr.body.code).toBe("NOT_FOUND");
+  });
+
+  it("optionally propagates userId in RequestContext without breaking existing callers", () => {
+    const context = runWithRequestContext({ traceId: "trace-user-001", userId: "user_123" }, () =>
+      getRequestContext(),
+    );
+
+    expect(context).toEqual({
+      traceId: "trace-user-001",
+      userId: "user_123",
+    });
+    expect(getRequestContext()).toBeUndefined();
   });
 });
