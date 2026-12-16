@@ -1,6 +1,6 @@
 # Deployment Guide
 
-本文档说明 `oryxjs` 的腾讯云单机私有部署基线（Walking Skeleton）：包括服务器首次前置准备、GitHub Actions 自动发布门禁、宝塔面板 Nginx 安全基线、本地生产验证、Docker Compose 快速自托管，以及故障时的手动回滚操作。完整架构与决策记录参见 [`docs/tencent-cloud-deployment-design.md`](./tencent-cloud-deployment-design.md)。
+本文档说明 `oryxjs` 的腾讯云单机私有部署基线：包括服务器首次前置准备、GitHub Actions 自动发布门禁、外部 PostgreSQL（Prisma 7）显式迁移、宝塔面板 Nginx 安全基线、本地生产与 Docker Compose 验证，以及故障时的手动回滚操作。完整架构与决策记录参见 [`docs/tencent-cloud-deployment-design.md`](./tencent-cloud-deployment-design.md) 与 [`docs/auth-and-database-design.md`](./auth-and-database-design.md)。
 
 ## 1. 服务器首次前置准备（腾讯云 CVM）
 
@@ -27,7 +27,7 @@ sudo chown -R 1001:1001 /opt/oryxjs/data
 free -h && df -h
 ```
 
-- 建议至少具备 **2GB 可用内存 + 2GB Swap** 与 **≥ 10GB 可用磁盘**，防止服务器本地执行 `pnpm install` + `vite build` 时发生 OOM。
+- 建议至少具备 **2GB 可用内存 + 2GB Swap** 与 **≥ 10GB 可用磁盘**，防止服务器本地执行 `pnpm install` + `@oryxjs/storage` 编译 + `vite build` 时发生 OOM。
 - **腾讯云安全组**：仅放行 `80`、`443` 与受控 SSH 端口（`TENCENT_SSH_PORT`），**严禁放行 `3020`**。
 
 ### 1.3 配置 GitHub Repository Secrets
@@ -41,12 +41,33 @@ free -h && df -h
 | `TENCENT_SSH_USER` | 必填 | — | SSH 登录用户名 |
 | `TENCENT_SSH_KEY` | 必填 | — | SSH 私钥全文（对应公钥写入服务器 `~/.ssh/authorized_keys`，workflow 结束时自动销毁） |
 | `ORYX_LOG_LEVEL` | 可选 | `info` | 运行时日志级别（`debug` / `info` / `warn` / `error`） |
+| `ORYX_DATABASE_URL` | **必填** | — | 外部托管 PostgreSQL **运行时连接池地址**（如 Supabase Transaction pooler `6543` 端口），注入容器 `.env` 的 `DATABASE_URL` |
+| `ORYX_BETTER_AUTH_SECRET` | **必填** | — | Better Auth 会话签名密钥（≥ 32 位高熵随机串，如 `openssl rand -base64 32`） |
+| `ORYX_BETTER_AUTH_URL` | **必填** | — | 站点对外 HTTPS 根地址（如 `https://<your-domain>`，末尾无斜杠） |
+| `ORYX_GITHUB_CLIENT_ID` | 推荐必填 | 空 | GitHub OAuth App Client ID（回调地址 `<ORYX_BETTER_AUTH_URL>/api/auth/callback/github`） |
+| `ORYX_GITHUB_CLIENT_SECRET` | 推荐必填 | 空 | GitHub OAuth App Client Secret |
+| `ORYX_EMAIL_HOST` | 推荐必填 | 空 | 魔法链接 SMTP 主机（如 `smtp.qq.com`）；生产环境启用魔法链接发信时须与其余 `ORYX_EMAIL_*` 一同配齐 |
+| `ORYX_EMAIL_PORT` | 推荐必填 | 空 | SMTP 端口（如 `465` SSL/TLS） |
+| `ORYX_EMAIL_FROM` | 推荐必填 | 空 | 发件人完整邮箱地址 |
+| `ORYX_EMAIL_PASSWORD` | 推荐必填 | 空 | 邮箱 SMTP 授权码（非邮箱登录密码） |
+| `ORYX_AUTH_ALLOWED_EMAILS` | 可选 | 空 | 登录邮箱白名单（逗号分隔、大小写不敏感；留空表示不限制） |
 | `ORYX_OPENAI_API_KEY` | 预留 | 空 | 后续接入 Provider 时按需配置，自动注入 `.env` 中的 `OPENAI_API_KEY` |
 | `ORYX_ANTHROPIC_API_KEY` | 预留 | 空 | 后续接入 Provider 时按需配置，自动注入 `.env` 中的 `ANTHROPIC_API_KEY` |
 
+> [!IMPORTANT]
+> **数据库凭据隔离约束**：**严禁**将 `DIRECT_URL`（或 `ORYX_DIRECT_URL`）放入 GitHub Deploy Secrets 或服务器 `/opt/oryxjs/.env`。容器镜像在启动阶段绝不自动跑迁移；Schema 变更须按第 1.4 节在受控终端手动执行。
+
 > 安全约束：所有运行时变量均在 runner 上以 `umask 077` 渲染为 `.env`，上传至 `/opt/oryxjs/.env`（`chmod 600`）并通过 `docker run --env-file` 注入，严禁在镜像、代码或 `docker run -e` 命令行中传递密钥；runner 结尾通过 `if: always()` 步骤强制清理临时 `.env`、SSH 密钥与构建压缩包。
 
-### 1.4 流水线门禁与触发规则
+### 1.4 外部 PostgreSQL 显式迁移（Prisma 7）
+
+生产环境首次建表或后续存在新的 `packages/storage/prisma/migrations/` 迁移脚本时，在操作端（受控本地终端或受控迁移任务）通过直连/会话池地址（例如 Supabase Session pooler `5432` 端口）手动执行一次显式迁移，然后再合并发布：
+
+```bash
+DIRECT_URL="postgresql://postgres.<project-ref>:<password>@<pooler-host>:5432/postgres" pnpm db:deploy
+```
+
+### 1.5 流水线门禁与触发规则
 
 [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml) 强制执行以下门禁：
 
@@ -54,20 +75,15 @@ free -h && df -h
 - **发布前全量验证**：`deploy` 依赖 `quality`（执行 `pnpm install --frozen-lockfile && pnpm verify`），门禁未通过不会触发构建或替换容器。
 - **并发互斥**：使用 `concurrency: group: deploy-oryxjs-tencent-cloud`（`cancel-in-progress: false`），串行保护单机 BuildKit 构建与容器切换。
 
-### 1.5 宝塔面板 Nginx 反向代理安全基线
+### 1.6 宝塔面板 Nginx 反向代理安全基线
 
 为 `oryxjs` 分配独立子域名（如 `<your-domain>`）并完成 DNS 解析后，在宝塔面板创建纯静态站点：
 
 1. **开启强制 HTTPS**：申请并部署 SSL 证书，开启「强制 HTTPS」。
-2. **创建 HTTP Basic Auth 凭据**（权限 `0640`，切勿提交至 Git）：
-   ```bash
-   sudo htpasswd -cB /www/server/panel/vhost/nginx/.htpasswd_oryxjs <admin_user>
-   sudo chmod 640 /www/server/panel/vhost/nginx/.htpasswd_oryxjs
-   sudo chown root:www /www/server/panel/vhost/nginx/.htpasswd_oryxjs
-   ```
+2. **移除全站 Basic Auth**：站点访问控制已由应用层 Better Auth（GitHub OAuth / 邮箱魔法链接）、`/console` 路由守卫、服务端 `requireAuthUser()` 及可选 `AUTH_ALLOWED_EMAILS` 接管；请确保 Nginx 配置中**不包含**全站 HTTP Basic Auth 指令，以免拦截 `/login` 与 `/api/auth/callback/github`。
 3. **应用反代配置模板**：参考仓库脱敏模板 [`deploy/tencent-cloud/nginx/oryxjs-baota-vhost.conf.tpl`](../deploy/tencent-cloud/nginx/oryxjs-baota-vhost.conf.tpl) 配置宝塔站点 Nginx：
    - `location = /metrics { return 403; }`：公网屏蔽 Prometheus 内部指标端点（仅本机 `http://127.0.0.1:3020/metrics` 可采）；
-   - `location /`：开启全站 `auth_basic` 并反向代理至 `http://127.0.0.1:3020`，透传 `Host`、`X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto` 与 `X-Request-ID`。
+   - `location /`：反向代理至 `http://127.0.0.1:3020`，透传 `Host`、`X-Real-IP`、`X-Forwarded-For`、`X-Forwarded-Proto` 与 `X-Request-ID`。
 
 配置完成后，向 `main` 合入触发路径内的变更，或在 GitHub Actions（选择 `main` 分支）手动运行 `Deploy oryxjs`（可选勾选 `clear_cache` 清理服务器 BuildKit 缓存）即可自动部署。
 
@@ -78,15 +94,24 @@ free -h && df -h
 ### 2.1 本机 Node.js 生产模式启动
 
 ```bash
+docker compose up -d postgres
+DIRECT_URL="postgresql://oryxjs:oryxjs@127.0.0.1:5432/oryxjs" pnpm db:deploy
 pnpm build
 NODE_ENV=production pnpm start
 ```
 
-默认监听 `0.0.0.0:3000`（可通过 `HOST`、`PORT`、`LOG_LEVEL` 环境变量覆盖）。启动日志与运行时日志在 `NODE_ENV=production` 下均为纯 JSON。
+启动前需在根目录 `.env` 或环境变量中提供 `DATABASE_URL`、`BETTER_AUTH_SECRET` 与 `BETTER_AUTH_URL`（参见 [`.env.example`](../.env.example)）。默认监听 `0.0.0.0:3000`（可通过 `HOST`、`PORT`、`LOG_LEVEL` 环境变量覆盖）。启动日志与运行时日志在 `NODE_ENV=production` 下均为纯 JSON。
 
 ### 2.2 本地 Docker Compose 启动
 
-在仓库根目录执行：
+仅启动本地 PostgreSQL（配合本机开发或集成测试）：
+
+```bash
+docker compose up -d postgres
+DIRECT_URL="postgresql://oryxjs:oryxjs@127.0.0.1:5432/oryxjs" pnpm db:deploy
+```
+
+本地全栈容器验证（`oryxjs` + `postgres`）：
 
 ```bash
 docker compose up -d --build
@@ -96,26 +121,31 @@ docker compose up -d --build
   ```bash
   PORT=3020 docker compose up -d --build
   ```
-- 如根目录存在 `.env`，会自动加载（缺失时不影响启动）；
+- 如根目录存在 `.env`，会自动加载（缺失时不影响 `postgres` 启动）；容器内连接同 Compose 网络的 Postgres 应使用主机名 `postgres:5432`（例如 `DATABASE_URL=postgresql://oryxjs:oryxjs@postgres:5432/oryxjs`）；
 - 本地工作区数据挂载在 `./.oryxjs:/app/.oryxjs`（已被 `.gitignore` 忽略）。
 
-### 2.3 基础探活与验收端点
+### 2.3 基础探活与鉴权验收端点
 
 以本地 `3000` 端口为例（生产服务器本机排查请使用 `127.0.0.1:3020`）：
 
 ```bash
+# 公开探活与指标
 curl -fsS http://127.0.0.1:3000/health
 curl -fsS http://127.0.0.1:3000/info
 curl -fsS http://127.0.0.1:3000/metrics
 curl -fsS "http://127.0.0.1:3000/api/v1/ping?echo=ok"
 curl -fsS -I http://127.0.0.1:3000/
+
+# 认证闭环与纵深防御基线（未登录状态下）
+curl -sS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:3000/api/v1/me   # 预期 401
+curl -sS -I http://127.0.0.1:3000/console                                   # 预期重定向至 /login?redirect=%2Fconsole
 ```
 
 ---
 
 ## 3. 手动回滚
 
-自动部署在健康检查失败时会输出容器日志并**保留现场不自动回滚**。每次部署都会在服务器保留精确的 `oryxjs:sha-<7位>` 镜像标签，排查后可手动切回上一个稳定版本：
+自动部署在健康检查失败时会输出容器日志并**保留现场不自动回滚**。每次部署都会在服务器保留精确的 `oryxjs:sha-<7位>` 镜像标签，排查后可手动切回上一个稳定版本（注意核对目标回滚版本是否与当前外部数据库 Schema 兼容）：
 
 ```bash
 # 1. 查看服务器本机保留的 oryxjs 镜像版本

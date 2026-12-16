@@ -23,7 +23,7 @@ ARG TURBO_VERSION
 
 WORKDIR /repo
 
-RUN apk add --no-cache git \
+RUN apk add --no-cache git openssl \
  && corepack enable \
  && npm config set registry https://mirrors.cloud.tencent.com/npm/ \
  && npm i -g pnpm@${PNPM_VERSION} turbo@${TURBO_VERSION} --force
@@ -44,7 +44,7 @@ ARG PNPM_VERSION
 
 WORKDIR /repo
 
-RUN apk add --no-cache git \
+RUN apk add --no-cache git openssl \
  && corepack enable \
  && npm config set registry https://mirrors.cloud.tencent.com/npm/ \
  && npm i -g pnpm@${PNPM_VERSION} --force \
@@ -87,13 +87,19 @@ ENV PORT=3000
 # 1) pnpm 根依赖仓（含 .pnpm 真实包）
 COPY --from=builder --chown=node-app:nodejs \
      /repo/node_modules                       /app/node_modules
-# 2) 上游 workspace 包（@oryxjs/core 编译产物、描述文件及其依赖 symlink）
+# 2) 上游 workspace 包（@oryxjs/core 与 @oryxjs/storage 编译产物、描述文件及其依赖 symlink）
 COPY --from=builder --chown=node-app:nodejs \
      /repo/packages/core/node_modules         /app/packages/core/node_modules
 COPY --from=builder --chown=node-app:nodejs \
      /repo/packages/core/dist                 /app/packages/core/dist
 COPY --from=builder --chown=node-app:nodejs \
      /repo/packages/core/package.json         /app/packages/core/package.json
+COPY --from=builder --chown=node-app:nodejs \
+     /repo/packages/storage/node_modules      /app/packages/storage/node_modules
+COPY --from=builder --chown=node-app:nodejs \
+     /repo/packages/storage/dist              /app/packages/storage/dist
+COPY --from=builder --chown=node-app:nodejs \
+     /repo/packages/storage/package.json      /app/packages/storage/package.json
 # 3) @oryxjs/web 运行时依赖、构建产物、启动器与描述文件
 COPY --from=builder --chown=node-app:nodejs \
      /repo/apps/web/node_modules              ./node_modules
