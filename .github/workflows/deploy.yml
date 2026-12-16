@@ -118,20 +118,61 @@ jobs:
       - name: Render .env from secrets
         env:
           ORYX_LOG_LEVEL: ${{ secrets.ORYX_LOG_LEVEL }}
+          ORYX_DATABASE_URL: ${{ secrets.ORYX_DATABASE_URL }}
+          ORYX_BETTER_AUTH_SECRET: ${{ secrets.ORYX_BETTER_AUTH_SECRET }}
+          ORYX_BETTER_AUTH_URL: ${{ secrets.ORYX_BETTER_AUTH_URL }}
+          ORYX_GITHUB_CLIENT_ID: ${{ secrets.ORYX_GITHUB_CLIENT_ID }}
+          ORYX_GITHUB_CLIENT_SECRET: ${{ secrets.ORYX_GITHUB_CLIENT_SECRET }}
+          ORYX_EMAIL_HOST: ${{ secrets.ORYX_EMAIL_HOST }}
+          ORYX_EMAIL_PORT: ${{ secrets.ORYX_EMAIL_PORT }}
+          ORYX_EMAIL_FROM: ${{ secrets.ORYX_EMAIL_FROM }}
+          ORYX_EMAIL_PASSWORD: ${{ secrets.ORYX_EMAIL_PASSWORD }}
+          ORYX_AUTH_ALLOWED_EMAILS: ${{ secrets.ORYX_AUTH_ALLOWED_EMAILS }}
           # 预留后续 ORYX_* 密钥位（配置了对应 GitHub Secret 时才会写入，不在命令行暴露）
           ORYX_OPENAI_API_KEY: ${{ secrets.ORYX_OPENAI_API_KEY }}
           ORYX_ANTHROPIC_API_KEY: ${{ secrets.ORYX_ANTHROPIC_API_KEY }}
         run: |
           set -euo pipefail
           umask 077
+          : "${ORYX_DATABASE_URL:?ORYX_DATABASE_URL secret is required}"
+          : "${ORYX_BETTER_AUTH_SECRET:?ORYX_BETTER_AUTH_SECRET secret is required}"
+          : "${ORYX_BETTER_AUTH_URL:?ORYX_BETTER_AUTH_URL secret is required}"
           LOG_LEVEL_VALUE="${ORYX_LOG_LEVEL:-info}"
           {
             printf 'NODE_ENV=production\n'
             printf 'HOST=0.0.0.0\n'
             printf 'PORT=%s\n' "${CONTAINER_PORT}"
             printf 'LOG_LEVEL=%s\n' "${LOG_LEVEL_VALUE}"
-            [ -n "${ORYX_OPENAI_API_KEY:-}" ] && printf 'OPENAI_API_KEY=%s\n' "${ORYX_OPENAI_API_KEY}"
-            [ -n "${ORYX_ANTHROPIC_API_KEY:-}" ] && printf 'ANTHROPIC_API_KEY=%s\n' "${ORYX_ANTHROPIC_API_KEY}"
+            printf 'DATABASE_URL=%s\n' "${ORYX_DATABASE_URL}"
+            printf 'BETTER_AUTH_SECRET=%s\n' "${ORYX_BETTER_AUTH_SECRET}"
+            printf 'BETTER_AUTH_URL=%s\n' "${ORYX_BETTER_AUTH_URL}"
+            if [ -n "${ORYX_GITHUB_CLIENT_ID:-}" ]; then
+              printf 'GITHUB_CLIENT_ID=%s\n' "${ORYX_GITHUB_CLIENT_ID}"
+            fi
+            if [ -n "${ORYX_GITHUB_CLIENT_SECRET:-}" ]; then
+              printf 'GITHUB_CLIENT_SECRET=%s\n' "${ORYX_GITHUB_CLIENT_SECRET}"
+            fi
+            if [ -n "${ORYX_EMAIL_HOST:-}" ]; then
+              printf 'EMAIL_HOST=%s\n' "${ORYX_EMAIL_HOST}"
+            fi
+            if [ -n "${ORYX_EMAIL_PORT:-}" ]; then
+              printf 'EMAIL_PORT=%s\n' "${ORYX_EMAIL_PORT}"
+            fi
+            if [ -n "${ORYX_EMAIL_FROM:-}" ]; then
+              printf 'EMAIL_FROM=%s\n' "${ORYX_EMAIL_FROM}"
+            fi
+            if [ -n "${ORYX_EMAIL_PASSWORD:-}" ]; then
+              printf 'EMAIL_PASSWORD=%s\n' "${ORYX_EMAIL_PASSWORD}"
+            fi
+            if [ -n "${ORYX_AUTH_ALLOWED_EMAILS:-}" ]; then
+              printf 'AUTH_ALLOWED_EMAILS=%s\n' "${ORYX_AUTH_ALLOWED_EMAILS}"
+            fi
+            if [ -n "${ORYX_OPENAI_API_KEY:-}" ]; then
+              printf 'OPENAI_API_KEY=%s\n' "${ORYX_OPENAI_API_KEY}"
+            fi
+            if [ -n "${ORYX_ANTHROPIC_API_KEY:-}" ]; then
+              printf 'ANTHROPIC_API_KEY=%s\n' "${ORYX_ANTHROPIC_API_KEY}"
+            fi
           } > oryxjs.env
           chmod 600 oryxjs.env
 

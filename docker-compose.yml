@@ -1,7 +1,13 @@
 # oryxjs 本地镜像验证与单机快速自托管配置
 #
 # 用法：
-#   docker compose up -d --build
+#   1. 仅启动本地 PostgreSQL（配合本机 pnpm dev / pnpm db:deploy / test:integration）：
+#        docker compose up -d postgres
+#   2. 本地全栈容器启动（需先准备 .env 与 BETTER_AUTH_SECRET）：
+#        注意：`oryxjs` 容器内访问同一 Compose 网络中的 PostgreSQL 请使用主机名 `postgres:5432`
+#        （例如 DATABASE_URL=postgresql://oryxjs:oryxjs@postgres:5432/oryxjs），
+#        本机 CLI 迁移仍使用回环地址 127.0.0.1:5432（DIRECT_URL）。
+#        docker compose up -d --build
 #   # 自定义宿主机端口（例如映射 3020）：
 #   PORT=3020 docker compose up -d --build
 
