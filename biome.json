@@ -10,6 +10,7 @@
     "includes": [
       "**",
       "!**/dist",
+      "!packages/storage/src/generated",
       "!**/.output",
       "!**/.tanstack",
       "!**/.turbo",
