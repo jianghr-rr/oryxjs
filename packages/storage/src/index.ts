@@ -15,9 +15,11 @@ export {
 export { databaseUrlSchema, parseDatabaseUrl } from "./env.js";
 export type {
   Account,
+  LlmCall,
   PrismaClient,
   Session,
   User,
   Verification,
 } from "./generated/prisma/client.js";
 export { Prisma } from "./generated/prisma/client.js";
+export { createLlmCallAuditStore, PrismaLlmCallAuditStore } from "./llm-call-audit-store.js";
