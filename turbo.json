@@ -5,6 +5,11 @@
       "dependsOn": ["^build"],
       "outputs": ["dist/**", ".output/**", "src/generated/**"]
     },
+    "@oryxjs/provider#typecheck": {
+      "dependsOn": ["build", "^build", "@oryxjs/storage#build"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/tools/provider-smoke/**"],
+      "outputs": []
+    },
     "@oryxjs/storage#typecheck": {
       "dependsOn": ["build", "^build"],
       "outputs": []
