@@ -1,4 +1,4 @@
 #!/usr/bin/env node
-import { createProgram } from "./program.js";
+import { runCli } from "./program.js";
 
-createProgram().parse(process.argv);
+process.exitCode = await runCli(process.argv.slice(2));
