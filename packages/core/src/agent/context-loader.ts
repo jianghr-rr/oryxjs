@@ -1,5 +1,5 @@
 import { lstat, readFile } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { OryxError } from "../errors/oryx-error.js";
 import { createLogger, type Logger } from "../logger/logger.js";
 import { type AgentProfile, deriveAgentProfile } from "../workspace/agent-loader.js";
@@ -36,7 +36,10 @@ export class ContextLoader {
       if (cause instanceof OryxError) throw cause;
       const missing = cause instanceof Error && "code" in cause && cause.code === "ENOENT";
       if (missing && optional.has(file)) {
-        this.logger.warn({ file }, "Missing bootstrap file");
+        this.logger.warn(
+          { module: "agent", event: "bootstrap_file_missing", file: basename(file) },
+          "Missing bootstrap file",
+        );
         return "";
       }
       throw new OryxError("Cannot read context file", {

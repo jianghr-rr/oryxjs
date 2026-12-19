@@ -71,7 +71,10 @@ export class McpClientService {
       return { serverName: server.name, tools };
     } catch (error) {
       const reason = sanitizeFailureReason(error, [server.command, ...secrets]);
-      this.logger.warn({ server: server.name, reason }, "MCP server unavailable; skipping tools");
+      this.logger.warn(
+        { module: "tool", event: "mcp_server_unavailable", server: server.name, reason },
+        "MCP server unavailable; skipping tools",
+      );
       await this.close(client);
       return { serverName: server.name, tools: [] };
     }
@@ -89,7 +92,10 @@ export class McpClientService {
         }),
       ]);
     } catch {
-      this.logger.warn({ server }, "MCP server close failed or timed out");
+      this.logger.warn(
+        { module: "tool", event: "mcp_close_failed", server },
+        "MCP server close failed or timed out",
+      );
     } finally {
       clearTimeout(timer);
     }

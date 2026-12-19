@@ -3,6 +3,7 @@ import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import { OryxError } from "../errors/oryx-error.js";
 import { createLogger, type Logger } from "../logger/logger.js";
+import { sanitizeErrorSummary } from "../logger/sanitize-log.js";
 import { ProfileRegistry } from "./profile-registry.js";
 import {
   interpolateEnvVars,
@@ -169,7 +170,10 @@ export async function loadAgentProfiles({
           ? cause
           : new OryxError("Cannot read AGENT.md", { code: "INTERNAL_ERROR" });
       errors.push({ agentDir, error });
-      logger.error({ agentDir, err: error.message }, "Failed to load AGENT.md, skipping agent");
+      logger.error(
+        { module: "workspace", event: "agent_load_failed", err: sanitizeErrorSummary(error) },
+        "Failed to load AGENT.md, skipping agent",
+      );
     }
   }
   return { registry, errors };

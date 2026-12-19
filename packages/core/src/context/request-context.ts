@@ -14,7 +14,23 @@ export interface RequestContext {
   readonly userId?: string;
 }
 
-const requestContextStorage = new AsyncLocalStorage<RequestContext>();
+const REQUEST_CONTEXT_KEY = Symbol.for("oryxjs.core.requestContextStorage");
+
+interface GlobalWithRequestContext {
+  [REQUEST_CONTEXT_KEY]?: AsyncLocalStorage<RequestContext>;
+}
+
+const globalForContext = globalThis as typeof globalThis & GlobalWithRequestContext;
+function getOrCreateRequestContextStorage(): AsyncLocalStorage<RequestContext> {
+  const existing = globalForContext[REQUEST_CONTEXT_KEY];
+  if (existing) {
+    return existing;
+  }
+  const created = new AsyncLocalStorage<RequestContext>();
+  globalForContext[REQUEST_CONTEXT_KEY] = created;
+  return created;
+}
+const requestContextStorage = getOrCreateRequestContextStorage();
 
 export function createTraceId(): string {
   return randomUUID();

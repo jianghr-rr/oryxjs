@@ -137,7 +137,12 @@ export class ProviderService {
       await this.auditStore.record(entry);
     } catch (cause) {
       this.logger.error(
-        { err: this.safeMessage(cause), provider: entry.provider },
+        {
+          module: "provider",
+          event: "llm_audit_write_failed",
+          err: this.safeMessage(cause),
+          provider: entry.provider,
+        },
         "Failed to record LLM call",
       );
       if (entry.success)

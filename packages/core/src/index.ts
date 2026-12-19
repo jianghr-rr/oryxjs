@@ -33,6 +33,15 @@ export {
   mapErrorToApiResponse,
   type ValidationIssueItem,
 } from "./http/api-response.js";
+export {
+  cloneResponseWithTraceId,
+  formatDurationMs,
+  getHttpAccessLevel,
+  type HttpAccessLevel,
+  isValidTraceId,
+  normalizeHttpPath,
+  resolveTraceId,
+} from "./logger/http-trace.js";
 export { type CreateLoggerOptions, createLogger, type Logger } from "./logger/logger.js";
 export {
   boundedAuditText,
@@ -40,6 +49,12 @@ export {
   redactAuditText,
 } from "./logger/redact-audit-payload.js";
 export { redactSensitiveText } from "./logger/redact-sensitive-text.js";
+export {
+  type SafeErrorSummary,
+  sanitizeErrorSummary,
+  sanitizeLogValue,
+  validateReleaseTag,
+} from "./logger/sanitize-log.js";
 export * from "./workspace/agent-loader.js";
 export * from "./workspace/mcp-servers-config.js";
 export { ProfileRegistry } from "./workspace/profile-registry.js";

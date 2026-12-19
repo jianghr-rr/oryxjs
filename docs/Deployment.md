@@ -170,3 +170,35 @@ docker image tag "${TARGET_IMAGE}" oryxjs:latest
 # 5. 验证健康状态
 curl -fsS http://127.0.0.1:3020/health
 ```
+
+---
+
+## 4. 日志排查（Docker + `jq`）
+
+应用访问与业务诊断日志使用统一结构化字段（`module`、`event`、`traceId`、`path`、`status`、`durationMs`），完整字段约定、样本与排查细则见 [应用结构化日志设计 §6](structured-logging-design.md#6-查看和查询日志)。
+
+在部署主机上需先安装 `jq`。**不要加 `docker logs -t`**，否则额外时间前缀会破坏 JSON 行结构。
+
+```bash
+# 按响应头 x-trace-id 查询单次请求（容忍第三方非 JSON 行）
+docker logs --since 15m oryxjs 2>&1 |
+  jq -Rc --arg id '<x-trace-id>' 'fromjson? | objects | select(.traceId == $id)'
+
+# 最近 1 小时错误与 HTTP 5xx（兼容旧版 info 级 500；包含诊断行用于找线索）
+docker logs --since 1h oryxjs 2>&1 |
+  jq -Rc 'fromjson? | objects | select((.level // 0) >= 50 or (.status // 0) >= 500)'
+
+# 最近 1 小时耗时 >= 1 秒的访问（排除探活和静态资源；统计请求量仅数访问事件）
+docker logs --since 1h oryxjs 2>&1 |
+  jq -Rc 'fromjson? | objects |
+    select((.event // .msg) == "http_request" or (.event // .msg) == "http_request_failed") |
+    select((.durationMs // 0) >= 1000 and .path != "/health" and ((.path // "") | startswith("/assets/") | not)) |
+    {time, traceId, method, path, status, durationMs}'
+
+# 实时跟随访问事件
+docker logs --tail 50 -f oryxjs 2>&1 |
+  jq -Rc --unbuffered 'fromjson? | objects | select((.event // .msg) == "http_request" or (.event // .msg) == "http_request_failed")'
+```
+
+- **无命中时检查**：时间窗口（`--since`）、运行时 `LOG_LEVEL`（部署默认为 `info`）、容器是否已被替换（本阶段不提供旧容器日志恢复）、请求是否未到达应用（浏览器缓存命中或 Nginx 直接返回的 `/metrics` 403）、或误加了 `docker logs -t`。
+- **仅当请求确实触发了 Agent 持久化调用时**：按 [设计 §6.3](structured-logging-design.md#63-仅当请求确实触发了-agent-调用) 用同一 `traceId` 查询既有 `llm_calls` / `tool_invocations` 审计表。

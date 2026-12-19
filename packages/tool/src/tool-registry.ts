@@ -28,7 +28,13 @@ export class ToolRegistry implements ToolLookup {
     const existing = this.entries.get(tool.name);
     if (existing) {
       this.logger.warn(
-        { source, existing: existing.source, tool: tool.name },
+        {
+          module: "tool",
+          event: "tool_duplicate_ignored",
+          source,
+          existing: existing.source,
+          tool: tool.name,
+        },
         "Duplicate tool ignored",
       );
       return false;
