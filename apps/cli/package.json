@@ -14,7 +14,12 @@
   },
   "dependencies": {
     "@oryxjs/core": "workspace:*",
-    "commander": "^15.1.0"
+    "@oryxjs/provider": "workspace:*",
+    "@oryxjs/storage": "workspace:*",
+    "@oryxjs/tool": "workspace:*",
+    "commander": "^15.1.0",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^26.6.7"

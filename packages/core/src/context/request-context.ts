@@ -1,7 +1,9 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
+import type { AgentProfile } from "../workspace/agent-loader.js";
 
 export interface ProfileContext {
+  readonly agentProfile?: AgentProfile;
   readonly profileId?: string;
   readonly workspaceDir?: string;
 }
@@ -40,4 +42,8 @@ export function getRequestContext(): RequestContext | undefined {
 
 export function getTraceId(): string | undefined {
   return requestContextStorage.getStore()?.traceId;
+}
+
+export function getCurrentAgentProfile(): AgentProfile | undefined {
+  return getRequestContext()?.profile?.agentProfile;
 }

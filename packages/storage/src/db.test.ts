@@ -136,4 +136,20 @@ describe("storage db lifecycle", () => {
     await disconnectDb();
     expect(mockDisconnect).toHaveBeenCalledTimes(1);
   });
+
+  it("keeps Prisma from writing directly to CLI stdout in quiet mode without polluting default singleton", async () => {
+    process.env.DATABASE_URL = "postgresql://localhost/test";
+    process.env.NODE_ENV = "development";
+    const { createPrismaClient, disconnectDb, getDb } = await import("./db.js");
+    const normal = getDb();
+    const quiet = getDb({ quiet: true });
+    expect(normal).not.toBe(quiet);
+    expect(mockPrismaClientInstances[0]?.log).toEqual(["error", "warn"]);
+    expect(mockPrismaClientInstances[1]?.log).toEqual([]);
+    await disconnectDb();
+
+    const db = createPrismaClient({ connectionString: "postgresql://localhost/test", quiet: true });
+    expect(mockPrismaClientInstances.at(-1)?.log).toEqual([]);
+    await db.$disconnect();
+  });
 });

@@ -67,3 +67,61 @@ model Verification {
 
   @@index([identifier])
 }
+
+model LlmCall {
+  id           String   @id @default(cuid())
+  sessionId    String   @map("session_id")
+  traceId      String?  @map("trace_id")
+  agentName    String   @map("agent_name")
+  provider     String
+  model        String
+  inputTokens  Int?     @map("input_tokens")
+  outputTokens Int?     @map("output_tokens")
+  totalTokens  Int?     @map("total_tokens")
+  success      Boolean
+  errorMessage String?  @map("error_message")
+  durationMs   Int      @map("duration_ms")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  @@index([sessionId, createdAt])
+  @@index([traceId])
+  @@index([agentName, createdAt])
+  @@map("llm_calls")
+}
+
+model AgentSession {
+  id           String    @id
+  workspaceId  String    @map("workspace_id")
+  agentName    String    @map("agent_name")
+  channel      String
+  userId       String    @map("user_id")
+  messages     Json
+  status       String    @default("active")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  lastActiveAt DateTime  @updatedAt @map("last_active_at")
+  archivedAt   DateTime? @map("archived_at")
+
+  @@index([workspaceId, channel, userId, agentName])
+  @@index([workspaceId, status, lastActiveAt])
+  @@map("agent_sessions")
+}
+
+model ToolInvocation {
+  id             String   @id @default(cuid())
+  sessionId      String   @map("session_id")
+  traceId        String?  @map("trace_id")
+  agentName      String   @map("agent_name")
+  toolCallId     String   @map("tool_call_id")
+  toolName       String   @map("tool_name")
+  argsRedacted   Json     @map("args_redacted")
+  resultRedacted String?  @map("result_redacted")
+  success        Boolean
+  errorMessage   String?  @map("error_message")
+  durationMs     Int      @map("duration_ms")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  @@index([sessionId, createdAt])
+  @@index([traceId])
+  @@index([agentName, toolName, createdAt])
+  @@map("tool_invocations")
+}
