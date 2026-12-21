@@ -1,0 +1,180 @@
+{
+  "uid": "oryxjs-web-logs",
+  "title": "OryxJS Web Logs (Read-Only)",
+  "description": "Production Web structured logs overview (Q3 Option A). Separates /health and /assets/*; counts HTTP access events only for volume and 5xx.",
+  "tags": ["oryxjs", "logs", "web"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "environment",
+        "label": "Environment",
+        "type": "custom",
+        "query": "production,rehearsal",
+        "current": {
+          "selected": true,
+          "text": "production",
+          "value": "production"
+        },
+        "options": [
+          { "selected": true, "text": "production", "value": "production" },
+          { "selected": false, "text": "rehearsal", "value": "rehearsal" }
+        ],
+        "hide": 0,
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "name": "release",
+        "label": "Release",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "selected": false,
+          "text": "",
+          "value": ""
+        },
+        "hide": 0
+      },
+      {
+        "name": "traceId",
+        "label": "Trace ID",
+        "type": "textbox",
+        "query": "",
+        "current": {
+          "selected": false,
+          "text": "",
+          "value": ""
+        },
+        "hide": 0
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "业务请求量（仅访问事件，排除探活与静态资源）",
+      "datasource": { "type": "loki", "uid": "oryxjs-loki" },
+      "gridPos": { "h": 7, "w": 8, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "oryxjs-loki" },
+          "expr": "sum(count_over_time({service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request\" or msg=\"http_request\" | path != \"/health\" | path != \"/assets/*\" | __error__=\"\" [1m]))",
+          "legendFormat": "req/min"
+        }
+      ],
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "HTTP 5xx 响应数（仅访问事件，不重复计 api_error）",
+      "datasource": { "type": "loki", "uid": "oryxjs-loki" },
+      "gridPos": { "h": 7, "w": 8, "x": 8, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "oryxjs-loki" },
+          "expr": "sum(count_over_time({service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request\" or msg=\"http_request\" | status=~\"5[0-9]{2}\" | __error__=\"\" [1m]))",
+          "legendFormat": "5xx/min"
+        }
+      ],
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "未处理异常与中断数（http_request_failed）",
+      "datasource": { "type": "loki", "uid": "oryxjs-loki" },
+      "gridPos": { "h": 7, "w": 8, "x": 16, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "oryxjs-loki" },
+          "expr": "sum by (reason) (count_over_time({service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request_failed\" | __error__=\"\" [1m]))",
+          "legendFormat": "{{reason}}"
+        }
+      ],
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "P95 请求延迟（ms，排除探活与静态资源）",
+      "datasource": { "type": "loki", "uid": "oryxjs-loki" },
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 7 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "oryxjs-loki" },
+          "expr": "quantile_over_time(0.95, {service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request\" or msg=\"http_request\" | path != \"/health\" | path != \"/assets/*\" | __error__=\"\" | unwrap durationMs | __error__=\"\" [5m]) by ()",
+          "legendFormat": "p95 ms"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "unit": "ms" },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 5,
+      "type": "logs",
+      "title": "慢请求列表（>= 1s，排除探活与静态资源）",
+      "datasource": { "type": "loki", "uid": "oryxjs-loki" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "oryxjs-loki" },
+          "expr": "{service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request\" or msg=\"http_request\" | durationMs > 1000 | path != \"/health\" | path != \"/assets/*\" | __error__=\"\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    },
+    {
+      "id": 6,
+      "type": "logs",
+      "title": "最近错误与诊断（兼容旧版 info 级 500）",
+      "datasource": { "type": "loki", "uid": "oryxjs-loki" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 14 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "oryxjs-loki" },
+          "expr": "{service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | level=~\"50|60\" or status=~\"5[0-9]{2}\" | __error__=\"\""
+        }
+      ],
+      "options": {
+        "showTime": true,
+        "wrapLogMessage": true,
+        "enableLogDetails": true,
+        "sortOrder": "Descending"
+      }
+    }
+  ]
+}

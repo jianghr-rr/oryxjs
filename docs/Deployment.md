@@ -229,3 +229,4 @@ docker logs --tail 50 -f oryxjs 2>&1 |
 
 - **无命中时检查**：时间窗口（`--since`）、运行时 `LOG_LEVEL`（部署默认为 `info`）、容器是否已被替换（旧容器删除前须单独导出，本阶段不提供跨版本日志恢复）、目标镜像是否早于 L4（无 `release` 字段）、请求是否未到达应用（浏览器缓存命中或 Nginx 直接返回的 `/metrics` 403）、或误加了 `docker logs -t`。
 - **仅当请求确实触发了 Agent 持久化调用时**：按 [设计 §6.3](structured-logging-design.md#63-仅当请求确实触发了-agent-调用) 用同一 `traceId` 查询既有 `llm_calls` / `tool_invocations` 审计表。
+- **跨发布集中查询（L5 / L6）**：独立日志平台配置位于 [`deploy/observability/`](../deploy/observability/)，演练、L6 生产前置检查、上线、容量校准与暂停回退手册见 [`specs/017-logging-platform/quickstart.md`](../specs/017-logging-platform/quickstart.md) 及 [日志平台设计](logging-platform-design.md)。在完成 L6 生产接入前，旧容器删除前仍须按 §3 单独导出留档。

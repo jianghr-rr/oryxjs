@@ -1,0 +1,80 @@
+// Grafana Alloy 采集与过滤配置（L5 / L6）
+// 硬约束：
+// - 仅通过受限只读代理（socket-internal）发现容器与拉取日志，绝不直接挂载 docker.sock。
+// - 精确匹配单一目标容器名 ^/${TARGET_CONTAINER_NAME}$；严禁采集其他容器或日志栈自身。
+// - 仅附带两个低基数流标签：service_name 与 environment（严禁将 traceId/release/容器 ID 设为标签）。
+// - 落实 Q2 Option B：仅校验 JSON 格式、目标进程 oryxjs-web 与禁用事件，合规记录原样保留 JSON 正文。
+// - 不读取/输出容器环境变量元数据，不打印被丢弃原始日志行。
+
+logging {
+  level  = "info"
+  format = "json"
+}
+
+discovery.docker "local" {
+  host             = sys.env("DOCKER_PROXY_URL")
+  refresh_interval = "5s"
+}
+
+discovery.relabel "target_web" {
+  targets = discovery.docker.local.targets
+
+  // TARGET_CONTAINER_NAME 必须为非空字面容器名（不含正则元字符）
+  rule {
+    source_labels = ["__meta_docker_container_name"]
+    regex         = "^/" + sys.env("TARGET_CONTAINER_NAME") + "$"
+    action        = "keep"
+  }
+}
+
+loki.source.docker "web" {
+  host          = sys.env("DOCKER_PROXY_URL")
+  targets       = discovery.relabel.target_web.output
+  relabel_rules = discovery.relabel.target_web.rules
+  labels = {
+    service_name = "oryxjs-web",
+    environment  = sys.env("LOG_ENVIRONMENT"),
+  }
+  forward_to = [loki.process.filter_web_json.receiver]
+}
+
+loki.process "filter_web_json" {
+  forward_to = [loki.write.local_loki.receiver]
+
+  // 1. 解析 JSON，直接丢弃非 JSON 第三方诊断行（不打印原文）
+  stage.json {
+    expressions = {
+      name   = "name",
+      event  = "event",
+      module = "module",
+    }
+    drop_malformed = true
+  }
+
+  // 2. 精确校验进程名必须为 oryxjs-web（使用 Go text/template 避免 RE2 无负向前瞻问题）
+  stage.template {
+    source   = "proc_check"
+    template = "{{ if eq .name \"oryxjs-web\" }}ok{{ else }}drop{{ end }}"
+  }
+
+  stage.drop {
+    source              = "proc_check"
+    value               = "drop"
+    drop_counter_reason = "non_target_process"
+  }
+
+  // 3. 拦截开发登录链接预览事件（即使误入生产流也不写入 Loki）
+  stage.drop {
+    source              = "event"
+    value               = "magic_link_dev_preview"
+    drop_counter_reason = "blocked_dev_preview"
+  }
+
+  // 注：不配置 stage.labels（防止高基数流标签）与 stage.output（Option B 原样保留 JSON 正文）。
+}
+
+loki.write "local_loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
