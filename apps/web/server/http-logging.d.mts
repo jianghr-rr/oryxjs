@@ -1,8 +1,10 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Logger } from "@oryxjs/core";
+import type { HttpMetricsObserver } from "./http-metrics.mjs";
 
 export interface HttpLoggerOptions {
   readonly logger: Pick<Logger, "info" | "warn" | "error">;
+  readonly metricsObserver?: HttpMetricsObserver;
 }
 
 export interface NodeRequestLike {

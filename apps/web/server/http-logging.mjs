@@ -36,7 +36,26 @@ function safeSetResponseHeader(res, name, value) {
   }
 }
 
-function createFinishGuard({ logger, traceId, method, path, startedAt }) {
+function safeStartMetric(metricsObserver, input) {
+  if (!metricsObserver || typeof metricsObserver.onRequestStart !== "function") {
+    return undefined;
+  }
+  try {
+    return metricsObserver.onRequestStart(input);
+  } catch {
+    return undefined;
+  }
+}
+
+function safeInvokeMetric(fn) {
+  try {
+    fn();
+  } catch {
+    // Never let metrics failures alter HTTP responses, logs, or mask original exceptions.
+  }
+}
+
+function createFinishGuard({ logger, traceId, method, path, startedAt, metricHandle }) {
   let completed = false;
 
   const emit = (level, payload, msg) => {
@@ -59,7 +78,10 @@ function createFinishGuard({ logger, traceId, method, path, startedAt }) {
         return;
       }
       completed = true;
-      const durationMs = formatDurationMs(startedAt);
+      const endedAt = performance.now();
+      const elapsedMs = Math.max(0, endedAt - startedAt);
+      safeInvokeMetric(() => metricHandle?.finish(status, elapsedMs));
+      const durationMs = formatDurationMs(startedAt, endedAt);
       const level = getHttpAccessLevel(status);
       emit(
         level,
@@ -79,7 +101,9 @@ function createFinishGuard({ logger, traceId, method, path, startedAt }) {
         return;
       }
       completed = true;
-      const durationMs = formatDurationMs(startedAt);
+      const endedAt = performance.now();
+      safeInvokeMetric(() => metricHandle?.abort());
+      const durationMs = formatDurationMs(startedAt, endedAt);
       emit(
         "warn",
         {
@@ -99,7 +123,9 @@ function createFinishGuard({ logger, traceId, method, path, startedAt }) {
         return;
       }
       completed = true;
-      const durationMs = formatDurationMs(startedAt);
+      const endedAt = performance.now();
+      safeInvokeMetric(() => metricHandle?.fail());
+      const durationMs = formatDurationMs(startedAt, endedAt);
       emit(
         "error",
         {
@@ -120,9 +146,9 @@ function createFinishGuard({ logger, traceId, method, path, startedAt }) {
 
 /**
  * srvx/node middleware sharing traceId resolution, path normalization,
- * single-shot finish/close deduplication, and immutable redirect header cloning.
+ * single-shot finish/close deduplication, HTTP metrics observation, and immutable redirect header cloning.
  */
-export function createSrvxRequestLogger({ logger }) {
+export function createSrvxRequestLogger({ logger, metricsObserver }) {
   return async (request, next) => {
     const startedAt = performance.now();
     const nodeRuntime = request?.runtime?.node;
@@ -148,7 +174,8 @@ export function createSrvxRequestLogger({ logger }) {
 
     safeSetResponseHeader(nodeRes, "x-trace-id", traceId);
 
-    const guard = createFinishGuard({ logger, traceId, method, path, startedAt });
+    const metricHandle = safeStartMetric(metricsObserver, { method, path });
+    const guard = createFinishGuard({ logger, traceId, method, path, startedAt, metricHandle });
     const hasNodeResEvents = Boolean(nodeRes && typeof nodeRes.once === "function");
 
     if (hasNodeResEvents) {
@@ -180,7 +207,7 @@ export function createSrvxRequestLogger({ logger }) {
  * Node/Connect middleware for Vite dev server (`configureServer`), sharing the exact
  * same traceId selection, normalization, and finish/close deduplication rules.
  */
-export function createNodeRequestLogger({ logger }) {
+export function createNodeRequestLogger({ logger, metricsObserver }) {
   return (req, res, next) => {
     const startedAt = performance.now();
     const headers = req?.headers && typeof req.headers === "object" ? req.headers : {};
@@ -198,7 +225,8 @@ export function createNodeRequestLogger({ logger }) {
 
     safeSetResponseHeader(res, "x-trace-id", traceId);
 
-    const guard = createFinishGuard({ logger, traceId, method, path, startedAt });
+    const metricHandle = safeStartMetric(metricsObserver, { method, path });
+    const guard = createFinishGuard({ logger, traceId, method, path, startedAt, metricHandle });
 
     if (res && typeof res.once === "function") {
       res.once("finish", () => {

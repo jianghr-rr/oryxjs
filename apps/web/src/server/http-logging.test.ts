@@ -256,4 +256,51 @@ describe("L2a dual-entry HTTP logging middleware", () => {
       expect(match?.level).toBe(id === 5 ? 50 : 30);
     }
   });
+
+  it("invokes optional metricsObserver once per request without altering traceId or access logs", async () => {
+    const { logger, lines } = createMemoryLogger();
+    const events: string[] = [];
+    const middleware = createSrvxRequestLogger({
+      logger,
+      metricsObserver: {
+        onRequestStart({ method, path }) {
+          events.push(`start:${method}:${path}`);
+          return {
+            finish(status) {
+              events.push(`finish:${status}`);
+            },
+            abort() {
+              events.push("abort");
+            },
+            fail() {
+              events.push("fail");
+            },
+          };
+        },
+      },
+    });
+
+    const nodeRes = new MockNodeRes();
+    nodeRes.statusCode = 200;
+    const req = new Request("http://127.0.0.1:3000/api/v1/ping", {
+      headers: { "x-trace-id": "log-metric-sync-01" },
+    });
+    Object.assign(req, {
+      runtime: { node: { req: { method: "GET", url: "/api/v1/ping", headers: {} }, res: nodeRes } },
+    });
+
+    const res = await middleware(req, async () => new Response("ok", { status: 200 }));
+    expect(res.headers.get("x-trace-id")).toBe("log-metric-sync-01");
+    nodeRes.emit("finish");
+    nodeRes.emit("close");
+
+    expect(events).toEqual(["start:GET:/api/v1/ping", "finish:200"]);
+    expect(lines()).toHaveLength(1);
+    expect(lines()[0]).toMatchObject({
+      event: "http_request",
+      traceId: "log-metric-sync-01",
+      path: "/api/v1/ping",
+      status: 200,
+    });
+  });
 });

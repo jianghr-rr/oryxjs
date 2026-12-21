@@ -1,0 +1,13 @@
+apiVersion: 1
+
+providers:
+  - name: oryxjs-observability-metrics
+    orgId: 1
+    folder: OryxJS
+    type: file
+    disableDeletion: true
+    editable: false
+    allowUiUpdates: false
+    options:
+      path: /etc/grafana/dashboards-metrics
+      foldersFromFilesStructure: false

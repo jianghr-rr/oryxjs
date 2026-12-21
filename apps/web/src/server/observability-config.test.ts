@@ -248,7 +248,7 @@ describe("L5 observability platform configuration contracts", () => {
     expect(p95Expr).toContain('| unwrap durationMs | __error__=""');
     expect(p95Expr).toMatch(/\)\s+by\s+\(\)\s*$/);
 
-    // Verify slow requests and request volume exclude /health and /assets/*
+    // Verify slow requests, request volume, and all panels exclude /health, /assets/*, and /metrics
     const allExprs = dashboard.panels
       .flatMap((p) => p.targets ?? [])
       .map((t) => t.expr)
@@ -257,5 +257,241 @@ describe("L5 observability platform configuration contracts", () => {
     expect(allExprs).toContain('path != "/assets/*"');
     expect(allExprs).toContain('event="http_request_failed"');
     expect(allExprs).toContain('level=~"50|60" or status=~"5[0-9]{2}"');
+    for (const panel of dashboard.panels) {
+      for (const target of panel.targets ?? []) {
+        expect(target.expr, `panel "${panel.title}" must exclude /metrics`).toContain(
+          'path != "/metrics"',
+        );
+      }
+    }
+  });
+});
+
+describe("Prometheus monitoring platform configuration contracts (P0 + P1)", () => {
+  it("contains all required Prometheus monitoring overlay files under deploy/observability/", () => {
+    const requiredMetricsFiles = [
+      "compose.metrics.yaml",
+      "prometheus.yml",
+      "metrics/grafana/provisioning/datasources/prometheus.yaml",
+      "metrics/grafana/provisioning/dashboards/metrics.yaml",
+      "metrics/grafana/dashboards/oryxjs-web-metrics.json",
+    ] as const;
+
+    for (const file of requiredMetricsFiles) {
+      expect(existsSync(resolve(OBS_DIR, file)), `missing ${file}`).toBe(true);
+    }
+
+    // Ensure logs-only compose.yaml stays completely independent of Prometheus scrape network
+    const baseCompose = readObsFile("compose.yaml");
+    expect(baseCompose).not.toContain("prometheus");
+    expect(baseCompose).not.toContain("oryxjs-scrape");
+    expect(baseCompose).not.toContain("metrics-query");
+  });
+
+  it("compose.metrics.yaml pins Prometheus v3 digest, isolates networks/volumes/ports, and disables admin/write APIs", () => {
+    const overlay = readObsFile("compose.metrics.yaml");
+
+    expect(overlay).not.toMatch(/^version:/m);
+    expect(overlay).not.toContain(":latest");
+    expect(overlay).not.toContain("DIRECT_URL");
+    expect(overlay).not.toContain("--web.enable-admin-api");
+    expect(overlay).not.toContain("--web.enable-lifecycle");
+    expect(overlay).not.toContain("--web.enable-remote-write-receiver");
+
+    const promBlock = getServiceBlock(overlay, "prometheus");
+    const grafanaBlock = getServiceBlock(overlay, "grafana");
+
+    expect(promBlock).not.toContain("docker.sock");
+    expect(grafanaBlock).not.toContain("docker.sock");
+
+    expect(promBlock).toMatch(/image:\s+prom\/prometheus:v3\.\d+\.\d+@sha256:[0-9a-f]{64}/);
+    expect(promBlock).not.toContain("ports:");
+    expect(promBlock).not.toContain("socket-internal");
+    expect(promBlock).not.toContain("logs-internal");
+    expect(promBlock).not.toContain("grafana-access");
+    expect(promBlock).toContain("oryxjs-scrape");
+    expect(promBlock).toContain("metrics-query");
+    expect(promBlock).toContain("--config.file=/etc/prometheus/prometheus.yml");
+    expect(promBlock).toContain("--storage.tsdb.path=/prometheus");
+    expect(promBlock).toContain("--storage.tsdb.retention.time=15d");
+    expect(promBlock).toContain("--storage.tsdb.retention.size=1GB");
+    expect(promBlock).toContain("mem_limit: 384m");
+    expect(promBlock).toContain("cpus: 0.50");
+    expect(promBlock).toContain("driver: json-file");
+    expect(promBlock).toContain('max-size: "10m"');
+    expect(promBlock).toContain('max-file: "3"');
+    expect(promBlock).toContain(":/etc/prometheus/prometheus.yml:ro");
+    expect(promBlock).toContain("prometheus_data:/prometheus");
+
+    // Grafana joins metrics-query without depends_on: prometheus and mounts both datasource & dashboard configs read-only using standard YAML
+    expect(grafanaBlock).not.toContain("depends_on:");
+    expect(grafanaBlock).not.toContain("!override");
+    expect(grafanaBlock).toContain("metrics-query");
+    expect(grafanaBlock).toContain("GF_PATHS_PROVISIONING=/etc/grafana/provisioning-metrics");
+    expect(grafanaBlock).toContain(
+      "./grafana/provisioning/datasources/loki.yaml:/etc/grafana/provisioning-metrics/datasources/loki.yaml:ro",
+    );
+    expect(grafanaBlock).toContain(
+      "./metrics/grafana/provisioning/datasources/prometheus.yaml:/etc/grafana/provisioning-metrics/datasources/prometheus.yaml:ro",
+    );
+    expect(grafanaBlock).toContain(
+      "./grafana/provisioning/dashboards/dashboards.yaml:/etc/grafana/provisioning-metrics/dashboards/dashboards.yaml:ro",
+    );
+    expect(grafanaBlock).toContain(
+      "./metrics/grafana/provisioning/dashboards/metrics.yaml:/etc/grafana/provisioning-metrics/dashboards/metrics.yaml:ro",
+    );
+    expect(grafanaBlock).toContain(
+      "./metrics/grafana/dashboards:/etc/grafana/dashboards-metrics:ro",
+    );
+
+    const networksIdx = overlay.indexOf("\nnetworks:\n");
+    const volumesIdx = overlay.indexOf("\nvolumes:\n");
+    expect(networksIdx).toBeGreaterThan(-1);
+    expect(volumesIdx).toBeGreaterThan(networksIdx);
+
+    const networksSection = overlay.slice(networksIdx, volumesIdx);
+    expect(networksSection).toMatch(/metrics-query:[\s\S]*?internal:\s+true/);
+    expect(networksSection).toMatch(/oryxjs-scrape:[\s\S]*?external:\s+true/);
+    expect(networksSection).toContain(`name: ${shVar("SCRAPE_NETWORK_NAME:-oryxjs-scrape")}`);
+
+    const volumesSection = overlay.slice(volumesIdx);
+    expect(volumesSection).toContain("prometheus_data:");
+    expect(volumesSection).not.toMatch(/^\s+name:/m);
+  });
+
+  it("prometheus.yml configures 15s/5s scrape against oryxjs:3000 with environment=production", () => {
+    const promCfg = readObsFile("prometheus.yml");
+    expect(promCfg).toContain("scrape_interval: 15s");
+    expect(promCfg).toContain("scrape_timeout: 5s");
+    expect(promCfg).toContain("job_name: oryxjs");
+    expect(promCfg).toContain("metrics_path: /metrics");
+    expect(promCfg).toContain('targets: ["oryxjs:3000"]');
+    expect(promCfg).toContain("environment: production");
+    expect(promCfg).not.toContain("127.0.0.1");
+  });
+
+  it("Grafana provisions read-only oryxjs-prometheus datasource and P0+P1 metrics dashboard with log link", () => {
+    const promDs = readObsFile("metrics/grafana/provisioning/datasources/prometheus.yaml");
+    expect(promDs).toContain("uid: oryxjs-prometheus");
+    expect(promDs).toContain("type: prometheus");
+    expect(promDs).toContain("access: proxy");
+    expect(promDs).toContain("url: http://prometheus:9090");
+    expect(promDs).toContain("isDefault: false");
+    expect(promDs).toContain("editable: false");
+    expect(promDs).toContain("timeInterval: 15s");
+
+    const metricsDashProv = readObsFile("metrics/grafana/provisioning/dashboards/metrics.yaml");
+    expect(metricsDashProv).toContain("/etc/grafana/dashboards-metrics");
+    expect(metricsDashProv).toContain("folder: OryxJS");
+    expect(metricsDashProv).toContain("disableDeletion: true");
+    expect(metricsDashProv).toContain("allowUiUpdates: false");
+
+    const logsDash = JSON.parse(readObsFile("grafana/dashboards/oryxjs-web-logs.json")) as {
+      uid: string;
+    };
+    const metricsDash = JSON.parse(
+      readObsFile("metrics/grafana/dashboards/oryxjs-web-metrics.json"),
+    ) as {
+      uid: string;
+      editable: boolean;
+      refresh: string;
+      time: { from: string; to: string };
+      links: Array<{ url: string; keepTime?: boolean; type?: string }>;
+      templating: {
+        list: Array<{
+          name: string;
+          query?: string;
+          includeAll?: boolean;
+          allValue?: string;
+        }>;
+      };
+      panels: Array<{
+        id: number;
+        type: string;
+        title: string;
+        datasource?: { uid?: string };
+        fieldConfig?: {
+          defaults?: {
+            custom?: {
+              spanNulls?: boolean;
+              stacking?: { mode?: string };
+            };
+          };
+        };
+        targets?: Array<{ expr: string; datasource?: { uid?: string } }>;
+      }>;
+    };
+
+    expect(metricsDash.uid).toBe("oryxjs-web-metrics");
+    expect(metricsDash.uid).not.toBe(logsDash.uid);
+    expect(metricsDash.editable).toBe(false);
+    expect(metricsDash.refresh).toBe("30s");
+    expect(metricsDash.time).toEqual({ from: "now-1h", to: "now" });
+    expect(metricsDash.panels.length).toBe(13);
+
+    // Link to OryxJS Web Logs preserving time range and environment
+    const logLink = metricsDash.links.find((l) => l.url.includes("/d/oryxjs-web-logs"));
+    expect(logLink).toBeDefined();
+    expect(logLink?.keepTime).toBe(true);
+    expect(logLink?.url).toContain(`var-environment=${shVar("environment")}`);
+
+    // Variables: environment & route
+    const envVar = metricsDash.templating.list.find((v) => v.name === "environment");
+    const routeVar = metricsDash.templating.list.find((v) => v.name === "route");
+    expect(envVar?.query).toContain("production");
+    expect(envVar?.query).toContain("rehearsal");
+    expect(routeVar?.includeAll).toBe(true);
+    expect(routeVar?.allValue).toBe(".+");
+    expect(routeVar?.query).toContain("/api/v1/ping");
+    expect(routeVar?.query).toContain("/api/v1/me");
+    expect(routeVar?.query).toContain("/api/auth/*");
+
+    // All panels use oryxjs-prometheus, scope job & environment, and disable spanNulls on timeseries
+    for (const panel of metricsDash.panels) {
+      expect(panel.datasource?.uid).toBe("oryxjs-prometheus");
+      expect(panel.targets?.length).toBeGreaterThan(0);
+      if (panel.type === "timeseries") {
+        expect(
+          panel.fieldConfig?.defaults?.custom?.spanNulls,
+          `panel "${panel.title}" must disable spanNulls`,
+        ).toBe(false);
+      }
+      for (const target of panel.targets ?? []) {
+        expect(target.datasource?.uid).toBe("oryxjs-prometheus");
+        expect(target.expr).toContain('job="oryxjs"');
+        expect(target.expr).toContain('environment="$environment"');
+      }
+    }
+
+    const allExprs = metricsDash.panels
+      .flatMap((p) => p.targets ?? [])
+      .map((t) => t.expr)
+      .join("\n");
+
+    // P0 expressions
+    expect(allExprs).toContain('up{job="oryxjs",environment="$environment"}');
+    expect(allExprs).toContain('scrape_duration_seconds{job="oryxjs",environment="$environment"}');
+    expect(allExprs).toContain("time() - process_start_time_seconds");
+    expect(allExprs).toContain("rate(process_cpu_seconds_total");
+    expect(allExprs).toContain("process_resident_memory_bytes");
+    expect(allExprs).toContain("nodejs_heap_size_used_bytes");
+    expect(allExprs).toContain("nodejs_eventloop_lag_seconds");
+    expect(allExprs).toContain("sum by (kind) (rate(nodejs_gc_duration_seconds_sum");
+
+    // Memory panel must not stack RSS + Heap
+    const memPanel = metricsDash.panels.find((p) => p.title.includes("RSS"));
+    expect(memPanel?.fieldConfig?.defaults?.custom?.stacking?.mode).toBe("none");
+
+    // P1 expressions: QPS, P50/P95/P99, 4xx & 5xx error rates with > 0 guard, in-flight, exception/aborted
+    expect(allExprs).toContain('outcome=~"[1-5]xx"');
+    expect(allExprs).toContain("histogram_quantile(0.50,");
+    expect(allExprs).toContain("histogram_quantile(0.95,");
+    expect(allExprs).toContain("histogram_quantile(0.99,");
+    expect(allExprs).toContain('outcome="4xx"');
+    expect(allExprs).toContain('outcome="5xx"');
+    expect(allExprs).toContain(") > 0)");
+    expect(allExprs).toContain("oryxjs_http_requests_in_flight");
+    expect(allExprs).toContain('outcome=~"exception|aborted"');
+    expect(allExprs).toContain(`route=~"${shVar("route:regex")}"`);
   });
 });

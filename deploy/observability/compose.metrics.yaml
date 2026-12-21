@@ -1,0 +1,55 @@
+# Prometheus 监控平台叠加编排（P0 / P1）：与 compose.yaml 共用同一 Compose 项目名
+# 用法：docker compose -p oryxjs-logs --env-file .env -f compose.yaml -f compose.metrics.yaml up -d
+# 硬约束：
+# - 保持 compose.yaml 日志-only 模式零侵入，单独运行 compose.yaml 不依赖 oryxjs-scrape 网络。
+# - prometheus 零宿主机/公网端口映射，不挂载 docker.sock，不加入 socket-internal 或 logs-internal。
+# - 禁用管理 API、生命周期写入 API 与远程写入接收接口。
+# - prometheus_data 严禁硬编码共享 name:，强制随 COMPOSE_PROJECT_NAME 自动隔离。
+# - grafana 不依赖 prometheus 启动成功，Prometheus 故障或停采不影响 Web 与 Loki 日志查询。
+
+services:
+  prometheus:
+    image: prom/prometheus:v3.2.1@sha256:6927e0919a144aa7616fd0137d4816816d42f6b816de3af269ab065250859a62
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=1GB
+      - --web.listen-address=:9090
+    volumes:
+      - ${PROMETHEUS_CONFIG_FILE:-./prometheus.yml}:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - oryxjs-scrape
+      - metrics-query
+    mem_limit: 384m
+    cpus: 0.50
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  grafana:
+    environment:
+      - GF_PATHS_PROVISIONING=/etc/grafana/provisioning-metrics
+    networks:
+      - metrics-query
+    volumes:
+      - ./grafana/provisioning/datasources/loki.yaml:/etc/grafana/provisioning-metrics/datasources/loki.yaml:ro
+      - ./metrics/grafana/provisioning/datasources/prometheus.yaml:/etc/grafana/provisioning-metrics/datasources/prometheus.yaml:ro
+      - ./grafana/provisioning/dashboards/dashboards.yaml:/etc/grafana/provisioning-metrics/dashboards/dashboards.yaml:ro
+      - ./metrics/grafana/provisioning/dashboards/metrics.yaml:/etc/grafana/provisioning-metrics/dashboards/metrics.yaml:ro
+      - ./metrics/grafana/dashboards:/etc/grafana/dashboards-metrics:ro
+
+networks:
+  metrics-query:
+    internal: true
+  oryxjs-scrape:
+    external: true
+    name: ${SCRAPE_NETWORK_NAME:-oryxjs-scrape}
+
+volumes:
+  # 项目级具名卷（严禁硬编码共享 name:，防止演练 down -v 误删生产卷）
+  prometheus_data:

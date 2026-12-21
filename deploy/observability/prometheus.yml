@@ -1,0 +1,14 @@
+# OryxJS 生产环境 Prometheus 抓取配置（P0 / P1 共用）
+# 隔离演练请通过 PROMETHEUS_CONFIG_FILE 挂载独立文件并显式设置 environment: rehearsal。
+
+global:
+  scrape_interval: 15s
+  scrape_timeout: 5s
+
+scrape_configs:
+  - job_name: oryxjs
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["oryxjs:3000"]
+        labels:
+          environment: production

@@ -134,6 +134,17 @@ describe("Phase 3 deployment and security configuration contracts", () => {
     expect(workflow).not.toContain("DIRECT_URL");
     expect(workflow).not.toContain("ORYX_DIRECT_URL");
     expect(workflow).not.toContain("EC2_");
+
+    // Prometheus P0: optional non-blocking scrape network connect after docker run (never replaces default network)
+    expect(workflow).toContain("SCRAPE_NETWORK: oryxjs-scrape");
+    expect(workflow).toContain(`docker network inspect "${shVar("SCRAPE_NETWORK")}"`);
+    expect(workflow).toContain(
+      `docker network connect "${shVar("SCRAPE_NETWORK")}" "${shVar("CONTAINER_NAME")}"`,
+    );
+    expect(workflow).toContain(
+      `if [ "${shVar("NET_DRIVER")}" = "bridge" ] && [ "${shVar("NET_INTERNAL")}" = "true" ]`,
+    );
+    expect(workflow).toContain("::warning::");
   });
 
   it("Baota Nginx template removes site-wide Basic Auth while keeping /metrics 403 and proxy headers", () => {
@@ -208,5 +219,13 @@ describe("Phase 3 deployment and security configuration contracts", () => {
     expect(deploymentDoc).not.toContain("EC2_");
     expect(deploymentDoc).not.toContain("auth_basic_user_file");
     expect(deploymentDoc).not.toContain(".htpasswd_oryxjs");
+
+    // Prometheus P0/P1 monitoring docs: rollback connect, capacity, troubleshooting, emergency stop & teardown
+    expect(deploymentDoc).toContain("docker network connect oryxjs-scrape oryxjs");
+    expect(deploymentDoc).toContain("compose.metrics.yaml");
+    expect(deploymentDoc).toContain("stop prometheus");
+    expect(deploymentDoc).toContain("disableDeletion: true");
+    expect(deploymentDoc).toContain("oryxjs-web-metrics");
+    expect(deploymentDoc).toContain("oryxjs-prometheus");
   });
 });

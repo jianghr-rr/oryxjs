@@ -185,6 +185,21 @@ docker run -d \
   --restart unless-stopped \
   "${TARGET_IMAGE}"
 
+# 5.5 若服务器已启用 Prometheus 采集专网 oryxjs-scrape，非阻塞自动接网（不阻断回滚与 /health 门禁）
+if docker network inspect oryxjs-scrape >/dev/null 2>&1; then
+  NET_DRIVER="$(docker network inspect --format '{{.Driver}}' oryxjs-scrape 2>/dev/null || true)"
+  NET_INTERNAL="$(docker network inspect --format '{{.Internal}}' oryxjs-scrape 2>/dev/null || true)"
+  if [ "${NET_DRIVER}" = "bridge" ] && [ "${NET_INTERNAL}" = "true" ]; then
+    CONNECTED_NETS="$(docker container inspect --format '{{range $k, $_ := .NetworkSettings.Networks}}{{$k}} {{end}}' oryxjs 2>/dev/null || true)"
+    case " ${CONNECTED_NETS} " in
+      *" oryxjs-scrape "*) ;;
+      *) docker network connect oryxjs-scrape oryxjs || echo "WARNING: failed to connect oryxjs to oryxjs-scrape" ;;
+    esac
+  else
+    echo "WARNING: oryxjs-scrape has unexpected attributes (driver=${NET_DRIVER}, internal=${NET_INTERNAL}); skipping connect"
+  fi
+fi
+
 # 6. 可选：将 :latest 同步回滚到目标镜像
 docker image tag "${TARGET_IMAGE}" oryxjs:latest
 
@@ -230,3 +245,66 @@ docker logs --tail 50 -f oryxjs 2>&1 |
 - **无命中时检查**：时间窗口（`--since`）、运行时 `LOG_LEVEL`（部署默认为 `info`）、容器是否已被替换（旧容器删除前须单独导出，本阶段不提供跨版本日志恢复）、目标镜像是否早于 L4（无 `release` 字段）、请求是否未到达应用（浏览器缓存命中或 Nginx 直接返回的 `/metrics` 403）、或误加了 `docker logs -t`。
 - **仅当请求确实触发了 Agent 持久化调用时**：按 [设计 §6.3](structured-logging-design.md#63-仅当请求确实触发了-agent-调用) 用同一 `traceId` 查询既有 `llm_calls` / `tool_invocations` 审计表。
 - **跨发布集中查询（L5 / L6）**：独立日志平台配置位于 [`deploy/observability/`](../deploy/observability/)，演练、L6 生产前置检查、上线、容量校准与暂停回退手册见 [`specs/017-logging-platform/quickstart.md`](../specs/017-logging-platform/quickstart.md) 及 [日志平台设计](logging-platform-design.md)。在完成 L6 生产接入前，旧容器删除前仍须按 §3 单独导出留档。
+
+---
+
+## 5. Prometheus 指标监控平台（P0 + P1）
+
+在既有日志平台（`oryxjs-logs`）上通过叠加文件 [`deploy/observability/compose.metrics.yaml`](../deploy/observability/compose.metrics.yaml) 启用独立 Prometheus 实例并复用既有 Grafana，实现进程指标、白名单 HTTP 接口指标与日志看板一体化排障（设计依据见 [`docs/prometheus-monitoring-design.md`](./prometheus-monitoring-design.md)，完整演练与生产门禁见 [`specs/018-prometheus-monitoring/quickstart.md`](../specs/018-prometheus-monitoring/quickstart.md)）。
+
+### 5.1 采集路径与安全边界
+
+- **公网屏蔽不变**：宝塔 Nginx 继续对公网 `location = /metrics` 返回 `403`。
+- **两条内部采集路径**：
+  - 宿主机本机排查：`http://127.0.0.1:3020/metrics`（与 `/health` 共用宿主机回环映射）；
+  - Prometheus 定时拉取：经一次性创建的内部 bridge 网络 `oryxjs-scrape` 访问容器 DNS `http://oryxjs:3000/metrics`（不依赖易漂移的容器 IP）。
+- **零公网监控端口与最小权限**：Prometheus 不发布 `9090` 宿主机/公网端口，不加入 `socket-internal`/`logs-internal`，不挂载 Docker socket，且禁用管理、生命周期与远程写入接收接口；Grafana 仅通过内部网络 `metrics-query` 查询 `http://prometheus:9090`，并沿用 SSH 隧道（`127.0.0.1:3030`）与 Viewer 只读账户。
+- **自动发布与回滚兼容**：`.github/workflows/deploy.yml` 与 §3 手动回滚均在 `docker run` 后非阻塞检查 `oryxjs-scrape`（`driver=bridge` 且 `internal=true`）并执行 `docker network connect oryxjs-scrape oryxjs`（已连接跳过）；缺失或连接失败仅输出警告，不阻断 Web 启动与 `/health` 门禁。
+
+### 5.2 生产启用步骤（须单独授权并先完成容量复核）
+
+```bash
+# 1. 复核主机内存、磁盘余量并备份 /opt/oryxjs/observability/
+free -h && df -h && docker stats --no-stream
+
+# 2. 一次性创建内部采集专网，并将运行中的 Web 容器接入（无需重建 Web）
+docker network create --driver bridge --internal oryxjs-scrape
+docker network connect oryxjs-scrape oryxjs
+
+# 3. 同步 deploy/observability/ 最新非敏感配置至 /opt/oryxjs/observability/ 后，先启动 Prometheus
+cd /opt/oryxjs/observability
+docker compose -p oryxjs-logs --env-file .env \
+  -f compose.yaml -f compose.metrics.yaml up -d prometheus
+
+# 4. 确认 Prometheus 抓取成功后，在短暂维护窗口重建 Grafana 加载新数据源与看板（保留原数据卷，日志采集不中断）
+docker compose -p oryxjs-logs --env-file .env \
+  -f compose.yaml -f compose.metrics.yaml up -d grafana
+```
+
+> 说明：仅部署日志平台时继续只使用 `-f compose.yaml`，无需创建 `oryxjs-scrape` 网络。
+
+### 5.3 容量评估与 24–72h 复核口径（2 核 / ~4GB 内存基线）
+
+- **起步预算**：Prometheus 默认配置 `cpus: 0.50`、`mem_limit: 384m`、容器日志轮转 `max-size=10m` × `max-file=3`，TSDB 挂载项目隔离卷 `prometheus_data` 并设 `--storage.tsdb.retention.time=15d` 与 `--storage.tsdb.retention.size=1GB`（先触发者优先）。
+- **重要边界**：TSDB 保留参数按数据块清理，**不是磁盘硬配额**；须为 WAL、压缩临时文件、Loki 与云主机本地 Web 构建保留足够余量。
+- **上线复核**：在 P0、P1 分别上线后观察 **24–72 小时**，记录活跃时间序列数、日磁盘增量、查询期内存与 Web 构建期间换页情况；若出现 OOM、持续换页或影响构建，优先按 §5.4 停采 Prometheus，再下调保留期或延长抓取间隔。
+
+### 5.4 故障排查、应急停采与撤销回退
+
+| 现象 | 排查与处置 |
+| --- | --- |
+| `up=0` | 检查 Prometheus 目标最近抓取错误、`docker network inspect oryxjs-scrape` 成员是否包含 `oryxjs` 与 `prometheus`、容器 DNS 解析、抓取超时及本机 `curl -fsS http://127.0.0.1:3020/metrics`（公网 403 属预期）。 |
+| `up` 无序列或 Grafana 查询失败 | 检查数据源 `oryxjs-prometheus` 健康、时间范围、`$environment` 变量（生产选 `production`）、`prometheus.yml` 目标与 Prometheus 容器状态，再判断 Web 状态。 |
+| 指标服务影响同机业务（应急降级） | 执行下方停采命令；Web、Loki、Alloy 与 Grafana 继续运行，保留全部卷（**严禁执行 `down -v`**），并记录缺失时段。 |
+
+```bash
+# 应急停采（保留 prometheus_data / loki_data / grafana_data 全部卷，不影响 Web 与日志查询）
+cd /opt/oryxjs/observability
+docker compose -p oryxjs-logs -f compose.yaml -f compose.metrics.yaml stop prometheus
+```
+
+**完整撤销监控接入**：
+1. 停止并移除 `prometheus` 容器（保留或按需备份 `prometheus_data`，严禁 `down -v`）；
+2. 仅用 `-f compose.yaml up -d grafana` 重建 Grafana 恢复日志-only 挂载；
+3. 因既有 `dashboards.yaml` 配置了 `disableDeletion: true`，须通过 Grafana 管理员界面或 HTTP API 显式删除新增看板 UID（`oryxjs-web-metrics`）与数据源 UID（`oryxjs-prometheus`）；
+4. 执行 `docker network disconnect oryxjs-scrape oryxjs` 断开 Web 后再执行 `docker network rm oryxjs-scrape` 移除空网络（按需同步撤销发布脚本中的接网步骤）。
