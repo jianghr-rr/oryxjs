@@ -1,6 +1,6 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createLogger } from "@oryxjs/core";
+import { createLogger, validateReleaseTag } from "@oryxjs/core";
 import { disconnectDb } from "@oryxjs/storage";
 import { serve } from "srvx/node";
 import { staticMiddleware } from "srvx/static";
@@ -9,7 +9,11 @@ import { createSrvxRequestLogger } from "./http-logging.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, "..");
 
-const logger = createLogger({ name: "oryxjs-web" });
+const release = validateReleaseTag(process.env.ORYX_RELEASE);
+const logger = createLogger({
+  name: "oryxjs-web",
+  ...(release ? { release } : {}),
+});
 
 function parsePort(rawPort) {
   const port = Number(rawPort ?? "3000");

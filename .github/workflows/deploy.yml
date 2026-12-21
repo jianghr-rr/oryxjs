@@ -211,74 +211,86 @@ jobs:
       - name: Build and run on server
         run: |
           set -euo pipefail
-          ssh tencent bash -s <<EOF
+          ssh tencent \
+            REMOTE_DIR='${{ env.REMOTE_DIR }}' \
+            IMAGE_NAME='${{ env.IMAGE_NAME }}' \
+            IMAGE_TAG='${{ steps.tags.outputs.image_tag }}' \
+            IMAGE_REF='${{ steps.tags.outputs.image_ref }}' \
+            CONTAINER_NAME='${{ env.CONTAINER_NAME }}' \
+            HOST_PORT='${{ env.HOST_PORT }}' \
+            CONTAINER_PORT='${{ env.CONTAINER_PORT }}' \
+            CLEAR_CACHE='${{ env.CLEAR_CACHE }}' \
+            bash -s <<'EOF'
             set -euo pipefail
-            REMOTE_DIR='${{ env.REMOTE_DIR }}'
-            IMAGE_NAME='${{ env.IMAGE_NAME }}'
-            IMAGE_REF='${{ steps.tags.outputs.image_ref }}'
-            CONTAINER_NAME='${{ env.CONTAINER_NAME }}'
-            HOST_PORT='${{ env.HOST_PORT }}'
-            CONTAINER_PORT='${{ env.CONTAINER_PORT }}'
-            CLEAR_CACHE='${{ env.CLEAR_CACHE }}'
-            BUILD_DIR="\${REMOTE_DIR}/build/src"
-            DATA_DIR="\${REMOTE_DIR}/data"
+            BUILD_DIR="${REMOTE_DIR}/build/src"
+            DATA_DIR="${REMOTE_DIR}/data"
 
             export DOCKER_BUILDKIT=1
 
-            if [ "\${CLEAR_CACHE}" = "true" ]; then
+            if [ "${CLEAR_CACHE}" = "true" ]; then
               echo "------ clear Docker build cache (requested) ------"
               docker builder prune -af
               docker image prune -f || true
             fi
 
             echo "------ extract build context ------"
-            rm -rf "\${BUILD_DIR}"
-            mkdir -p "\${BUILD_DIR}"
-            tar -xzf "\${REMOTE_DIR}/build/context.tgz" -C "\${BUILD_DIR}"
+            rm -rf "${BUILD_DIR}"
+            mkdir -p "${BUILD_DIR}"
+            tar -xzf "${REMOTE_DIR}/build/context.tgz" -C "${BUILD_DIR}"
 
-            echo "------ docker build \${IMAGE_REF} (BuildKit) ------"
-            cd "\${BUILD_DIR}"
-            if [ "\${CLEAR_CACHE}" = "true" ]; then
+            echo "------ docker build ${IMAGE_REF} (BuildKit, APP_RELEASE=${IMAGE_TAG}) ------"
+            cd "${BUILD_DIR}"
+            if [ "${CLEAR_CACHE}" = "true" ]; then
               docker build \
                 --no-cache \
+                --build-arg "APP_RELEASE=${IMAGE_TAG}" \
                 -f Dockerfile \
-                -t "\${IMAGE_REF}" \
+                -t "${IMAGE_REF}" \
                 .
-            elif docker image inspect "\${IMAGE_NAME}:latest" >/dev/null 2>&1; then
+            elif docker image inspect "${IMAGE_NAME}:latest" >/dev/null 2>&1; then
               docker build \
-                --cache-from "\${IMAGE_NAME}:latest" \
+                --cache-from "${IMAGE_NAME}:latest" \
+                --build-arg "APP_RELEASE=${IMAGE_TAG}" \
                 -f Dockerfile \
-                -t "\${IMAGE_REF}" \
+                -t "${IMAGE_REF}" \
                 .
             else
               docker build \
+                --build-arg "APP_RELEASE=${IMAGE_TAG}" \
                 -f Dockerfile \
-                -t "\${IMAGE_REF}" \
+                -t "${IMAGE_REF}" \
                 .
             fi
 
-            docker image tag "\${IMAGE_REF}" "\${IMAGE_NAME}:latest"
+            docker image tag "${IMAGE_REF}" "${IMAGE_NAME}:latest"
 
-            echo "------ replace container \${CONTAINER_NAME} ------"
-            docker rm -f "\${CONTAINER_NAME}" 2>/dev/null || true
+            echo "------ stop and replace container ${CONTAINER_NAME} ------"
+            if docker container inspect "${CONTAINER_NAME}" >/dev/null 2>&1; then
+              docker stop --time 15 "${CONTAINER_NAME}"
+              docker rm "${CONTAINER_NAME}"
+            fi
 
             docker run -d \
-              --name "\${CONTAINER_NAME}" \
-              -p "127.0.0.1:\${HOST_PORT}:\${CONTAINER_PORT}" \
-              -v "\${DATA_DIR}:/app/.oryxjs" \
-              --env-file "\${REMOTE_DIR}/.env" \
+              --name "${CONTAINER_NAME}" \
+              --stop-timeout 15 \
+              --log-driver json-file \
+              --log-opt max-size=20m \
+              --log-opt max-file=5 \
+              -p "127.0.0.1:${HOST_PORT}:${CONTAINER_PORT}" \
+              -v "${DATA_DIR}:/app/.oryxjs" \
+              --env-file "${REMOTE_DIR}/.env" \
               --restart unless-stopped \
-              "\${IMAGE_REF}"
+              "${IMAGE_REF}"
 
             echo "------ cleanup build context and dangling images ------"
-            rm -rf "\${BUILD_DIR}" "\${REMOTE_DIR}/build/context.tgz"
+            rm -rf "${BUILD_DIR}" "${REMOTE_DIR}/build/context.tgz"
             docker image prune -f || true
           EOF
 
       - name: Wait for health on server
         run: |
           set -euo pipefail
-          ssh tencent \
+          if ! ssh tencent \
             HOST_PORT='${{ env.HOST_PORT }}' \
             CONTAINER_NAME='${{ env.CONTAINER_NAME }}' \
             bash -s <<'EOF'
@@ -290,14 +302,25 @@ jobs:
               fi
               if [ "$i" -eq 30 ]; then
                 echo "------ /health did not become healthy within 60s (leaving container for inspection) ------"
-                docker ps -a --filter "name=${CONTAINER_NAME}"
-                docker logs --tail=200 "${CONTAINER_NAME}" || true
+                docker ps -a --filter "name=^/${CONTAINER_NAME}$" --format "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.RunningFor}}"
+                docker inspect --format 'exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' "${CONTAINER_NAME}" || true
                 exit 1
               fi
               echo "waiting for /health (#$i)..."
               sleep 2
             done
           EOF
+          then
+            echo "------ filtered failure diagnostics (tail=200, fail-closed) ------"
+            if command -v jq >/dev/null 2>&1; then
+              ssh tencent "docker logs --tail=200 '${{ env.CONTAINER_NAME }}' 2>&1" | \
+                jq -Rc -s -f .github/scripts/filter-ci-logs.jq || \
+                echo '{"diagnostic":"ci_log_filter_summary","omittedLines":"all","reason":"filter_failed"}'
+            else
+              echo '{"diagnostic":"ci_log_filter_summary","omittedLines":"all","reason":"filter_unavailable"}'
+            fi
+            exit 1
+          fi
 
       - name: Cleanup local secrets
         if: always()

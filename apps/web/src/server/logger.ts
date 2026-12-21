@@ -1,3 +1,8 @@
-import { createLogger } from "@oryxjs/core";
+import { createLogger, validateReleaseTag } from "@oryxjs/core";
 
-export const webLogger = createLogger({ name: "oryxjs-web" });
+const release = validateReleaseTag(process.env.ORYX_RELEASE);
+
+export const webLogger = createLogger({
+  name: "oryxjs-web",
+  ...(release ? { release } : {}),
+});
