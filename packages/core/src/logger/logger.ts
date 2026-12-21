@@ -1,6 +1,6 @@
 import { createRequire } from "node:module";
 import pino, { type DestinationStream, type Logger, type LoggerOptions } from "pino";
-import { getTraceId } from "../context/request-context.js";
+import { getAgentRunContext, getTraceId } from "../context/request-context.js";
 import {
   REDACTION_FAILED_PLACEHOLDER,
   redactLogText,
@@ -41,7 +41,37 @@ const REDACT_PATHS = [
 ];
 
 const LOG_METHODS = ["fatal", "error", "warn", "info", "debug", "trace"] as const;
-const PROTECTED_CONTEXT_KEYS = new Set(["traceId", "release"]);
+const PROTECTED_CONTEXT_KEYS = new Set([
+  "traceId",
+  "release",
+  "runId",
+  "agentName",
+  "channel",
+  "storeMode",
+  "iteration",
+  "llmCallId",
+  "toolIndex",
+]);
+
+function getProtectedContextFields(release: string | undefined): Record<string, unknown> {
+  const traceId = getTraceId();
+  const agentRun = getAgentRunContext();
+  return {
+    ...(traceId ? { traceId } : {}),
+    ...(release ? { release } : {}),
+    ...(agentRun
+      ? {
+          runId: agentRun.runId,
+          agentName: agentRun.agentName,
+          channel: agentRun.channel,
+          ...(agentRun.storeMode !== undefined ? { storeMode: agentRun.storeMode } : {}),
+          ...(agentRun.iteration !== undefined ? { iteration: agentRun.iteration } : {}),
+          ...(agentRun.llmCallId !== undefined ? { llmCallId: agentRun.llmCallId } : {}),
+          ...(agentRun.toolIndex !== undefined ? { toolIndex: agentRun.toolIndex } : {}),
+        }
+      : {}),
+  };
+}
 const STATIC_META_NAME_RE = /^[a-z][a-z0-9_]{0,63}$/;
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -92,11 +122,7 @@ function sanitizeLogArgs(
   release: string | undefined,
   lockedMeta: Readonly<{ module?: string; event?: string }>,
 ): unknown[] {
-  const traceId = getTraceId();
-  const protectedFields: Record<string, unknown> = {
-    ...(traceId ? { traceId } : {}),
-    ...(release ? { release } : {}),
-  };
+  const protectedFields = getProtectedContextFields(release);
 
   if (args.length === 0) {
     return [protectedFields];
@@ -154,10 +180,8 @@ function wrapLogger(
             Reflect.apply(fn, target, safeArgs);
           } catch {
             try {
-              const traceId = getTraceId();
               const fallbackObj: Record<string, unknown> = {
-                ...(traceId ? { traceId } : {}),
-                ...(release ? { release } : {}),
+                ...getProtectedContextFields(release),
                 error: REDACTION_FAILED_PLACEHOLDER,
               };
               Reflect.apply(fn, target, [fallbackObj, REDACTION_FAILED_PLACEHOLDER]);
@@ -225,11 +249,7 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
       censor: "[REDACTED]",
     },
     mixin() {
-      const traceId = getTraceId();
-      return {
-        ...(traceId ? { traceId } : {}),
-        ...(safeRelease ? { release: safeRelease } : {}),
-      };
+      return getProtectedContextFields(safeRelease);
     },
     ...(prettyTarget
       ? {
@@ -250,5 +270,8 @@ export function createLogger(options: CreateLoggerOptions = {}): Logger {
     : pino(pinoOptions);
   return wrapLogger(baseLogger, safeRelease, {});
 }
+
+export type AgentRuntimeLogger = Pick<Logger, "error"> &
+  Partial<Pick<Logger, "debug" | "info" | "warn">>;
 
 export type { Logger };

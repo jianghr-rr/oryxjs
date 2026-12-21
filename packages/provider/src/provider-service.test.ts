@@ -1,7 +1,35 @@
 import { randomUUID } from "node:crypto";
-import { deriveAgentProfile, type LlmCallAuditInput, runWithRequestContext } from "@oryxjs/core";
+import {
+  createLogger,
+  deriveAgentProfile,
+  getAgentRunContext,
+  type LlmCallAuditInput,
+  readAgentRunFailure,
+  runWithAgentContext,
+  runWithRequestContext,
+} from "@oryxjs/core";
 import { expect, it, vi } from "vitest";
 import { createProviderService, MockLlmModelAdapter } from "./index.js";
+
+function createCaptureLogger(level = "debug") {
+  const lines: string[] = [];
+  const logger = createLogger({
+    level,
+    pretty: false,
+    destination: {
+      write(chunk: string) {
+        lines.push(chunk);
+      },
+    },
+  });
+  const records = () =>
+    lines
+      .join("")
+      .split("\n")
+      .filter((line) => line.trim().length > 0)
+      .map((line) => JSON.parse(line) as Record<string, unknown>);
+  return { logger, records };
+}
 
 const providers = ["deepseek", "kimi"].map((name) => ({
   name,
@@ -22,7 +50,7 @@ const result = {
 };
 function setup() {
   const record = vi.fn<(entry: LlmCallAuditInput) => Promise<void>>().mockResolvedValue(undefined);
-  const logger = { error: vi.fn() };
+  const logger = { error: vi.fn(), debug: vi.fn(), warn: vi.fn() };
   const kimi = new MockLlmModelAdapter(async () => result);
   const deepseek = new MockLlmModelAdapter(async () => result);
   const service = createProviderService({
@@ -138,13 +166,22 @@ it("does not corrupt status codes when non-sensitive short headers are configure
   expect(record.mock.calls[0]?.[0]?.errorMessage).toBe("HTTP 401 unauthorized ([REDACTED])");
 });
 
-it("does not dispatch an already cancelled request", async () => {
-  const { service, kimi, record } = setup();
+it("audits a pre-cancelled request without starting, counting or dispatching it", async () => {
+  const { service, kimi, record, logger } = setup();
   const cause = new Error("cancelled");
-  await expect(
-    service.chat({ ...request, signal: AbortSignal.abort(cause) }),
-  ).rejects.toMatchObject({ cause });
+  await runWithAgentContext({ agentName: "demo", channel: "cli" }, async () => {
+    await expect(
+      service.chat({ ...request, signal: AbortSignal.abort(cause) }),
+    ).rejects.toMatchObject({ cause });
+    expect(getAgentRunContext()?.counters.modelCalls).toBe(0);
+  });
   expect(kimi).not.toHaveBeenCalled();
+  expect(logger.debug).not.toHaveBeenCalled();
+  expect(logger.warn).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ event: "llm_call_failed", reason: "cancelled" }),
+    "llm_call_failed",
+  );
+  expect(record).toHaveBeenCalledTimes(1);
   expect(record.mock.calls[0]?.[0].success).toBe(false);
 });
 it.each(["401", "429", "timeout", "connection reset"])(
@@ -186,9 +223,177 @@ it.each([true, false])(
     });
     expect(record).toHaveBeenCalledTimes(1);
     expect(record.mock.calls[0]?.[0].success).toBe(!failed);
-    expect(logger.error).toHaveBeenCalledTimes(1);
+    // Double failure (model + audit) emits llm_call_failed and llm_audit_write_failed once each.
+    // Model success + audit failure emits llm_audit_write_failed once at error level (plus info completed).
+    expect(logger.error).toHaveBeenCalledTimes(failed ? 2 : 1);
   },
 );
+
+it("logs llmCallId consistency, null tokens, controlled failure reasons, and omits runId when standalone", async () => {
+  const { logger, records } = createCaptureLogger("debug");
+  const record = vi.fn<(entry: LlmCallAuditInput) => Promise<void>>().mockResolvedValue(undefined);
+  const secret = providers[1]?.apiKey ?? "secret-key";
+  const kimi = new MockLlmModelAdapter(async () => ({
+    text: "SECRET_MODEL_TEXT",
+    reasoningContent: "SECRET_REASONING_TEXT",
+    finishReason: "stop",
+    toolCalls: [],
+    usage: { inputTokens: 0, outputTokens: NaN, totalTokens: null },
+  }));
+  const service = createProviderService({
+    providers,
+    auditStore: { record },
+    adapters: new Map([["kimi", kimi]]),
+    logger,
+    timeoutMs: 50,
+  });
+
+  // 1. Standalone call omits runId/iteration and preserves null tokens + strips text/reasoningContent
+  await service.chat({
+    ...request,
+    prompt: { systemPrompt: "SECRET_SYS_PROMPT", messages: [] },
+  });
+  const standalone = records();
+  const completed = standalone.find((r) => r.event === "llm_call_completed");
+  expect(completed).toMatchObject({
+    provider: "kimi",
+    model: "m",
+    inputTokens: 0,
+    outputTokens: null,
+    totalTokens: null,
+    toolCallCount: 0,
+  });
+  expect(completed).not.toHaveProperty("runId");
+  expect(completed).not.toHaveProperty("iteration");
+  expect(JSON.stringify(standalone)).not.toContain("SECRET_MODEL_TEXT");
+  expect(JSON.stringify(standalone)).not.toContain("SECRET_REASONING_TEXT");
+  expect(JSON.stringify(standalone)).not.toContain("SECRET_SYS_PROMPT");
+
+  // 2. Missing adapter emits zero llm_call_* events and tags provider_not_found
+  const missCap = createCaptureLogger("debug");
+  const missService = createProviderService({
+    providers,
+    auditStore: { record },
+    adapters: new Map([["kimi", kimi]]),
+    logger: missCap.logger,
+  });
+  let missErr: unknown;
+  await runWithAgentContext({ agentName: "demo", channel: "cli" }, async () => {
+    try {
+      await missService.chat({
+        ...request,
+        profile: { ...profile, provider: { name: "missing", model: "m" } },
+      });
+    } catch (err) {
+      missErr = err;
+    }
+    expect(getAgentRunContext()?.counters.modelCalls).toBe(0);
+  });
+  expect(missCap.records()).toHaveLength(0);
+  expect(readAgentRunFailure(missErr)).toEqual({
+    stage: "model",
+    reason: "provider_not_found",
+  });
+
+  // 3. Double failure shares llmCallId and keeps stage="model"; success+audit failure sets stage="model_audit"
+  const dualCap = createCaptureLogger("debug");
+  const dualRecord = vi.fn().mockRejectedValue(new Error(`audit secret ${secret}`));
+  const rateErr = Object.assign(new Error(`raw upstream ${secret}`), { statusCode: 429 });
+  const dualKimi = new MockLlmModelAdapter(async () => {
+    throw rateErr;
+  });
+  const dualService = createProviderService({
+    providers,
+    auditStore: { record: dualRecord },
+    adapters: new Map([["kimi", dualKimi]]),
+    logger: dualCap.logger,
+  });
+  let dualThrown: unknown;
+  try {
+    await dualService.chat(request);
+  } catch (err) {
+    dualThrown = err;
+  }
+  const dualLogs = dualCap.records();
+  const callFail = dualLogs.find((r) => r.event === "llm_call_failed");
+  const auditFail = dualLogs.find((r) => r.event === "llm_audit_write_failed");
+  expect(callFail?.reason).toBe("rate_limited");
+  expect(callFail?.llmCallId).toBe(auditFail?.llmCallId);
+  expect(auditFail?.callOutcome).toBe("failed");
+  expect(readAgentRunFailure(dualThrown)).toEqual({ stage: "model", reason: "rate_limited" });
+  expect(JSON.stringify(dualLogs)).not.toContain(secret);
+  expect(JSON.stringify(dualLogs)).not.toContain("raw upstream");
+
+  const succAuditCap = createCaptureLogger("debug");
+  const succAuditService = createProviderService({
+    providers,
+    auditStore: { record: dualRecord },
+    adapters: new Map([["kimi", kimi]]),
+    logger: succAuditCap.logger,
+  });
+  let succAuditThrown: unknown;
+  try {
+    await succAuditService.chat(request);
+  } catch (err) {
+    succAuditThrown = err;
+  }
+  const succLogs = succAuditCap.records();
+  expect(succLogs.some((r) => r.event === "llm_call_failed")).toBe(false);
+  expect(succLogs.map((r) => r.event)).toEqual([
+    "llm_call_started",
+    "llm_call_completed",
+    "llm_audit_write_failed",
+  ]);
+  expect(succLogs[1]?.llmCallId).toBe(succLogs[2]?.llmCallId);
+  expect(succLogs[2]?.callOutcome).toBe("succeeded");
+  expect(readAgentRunFailure(succAuditThrown)).toEqual({
+    stage: "model_audit",
+    reason: "audit_write_failed",
+  });
+
+  // 4. Upstream cancel wins over timeout & classifies auth_failed from numeric status
+  const cancelCap = createCaptureLogger("debug");
+  const controller = new AbortController();
+  const abortingKimi = new MockLlmModelAdapter(async ({ signal }) => {
+    controller.abort();
+    const err = new Error("abort");
+    err.name = "AbortError";
+    signal?.throwIfAborted();
+    throw err;
+  });
+  const cancelService = createProviderService({
+    providers,
+    auditStore: { record },
+    adapters: new Map([["kimi", abortingKimi]]),
+    logger: cancelCap.logger,
+    timeoutMs: 5,
+  });
+  await expect(cancelService.chat({ ...request, signal: controller.signal })).rejects.toThrow();
+  expect(cancelCap.records().find((r) => r.event === "llm_call_failed")).toMatchObject({
+    level: 40,
+    reason: "cancelled",
+  });
+
+  const authCap = createCaptureLogger("debug");
+  const authService = createProviderService({
+    providers,
+    auditStore: { record },
+    adapters: new Map([
+      [
+        "kimi",
+        new MockLlmModelAdapter(async () => {
+          throw Object.assign(new Error("denied"), { status: 401 });
+        }),
+      ],
+    ]),
+    logger: authCap.logger,
+  });
+  await expect(authService.chat(request)).rejects.toThrow();
+  expect(authCap.records().find((r) => r.event === "llm_call_failed")).toMatchObject({
+    level: 50,
+    reason: "auth_failed",
+  });
+});
 it.each([true, false])(
   "propagates combined timeout and external abort (cancel=%s)",
   async (cancel) => {

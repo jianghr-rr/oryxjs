@@ -27,10 +27,14 @@ export interface Sandbox {
 }
 
 // 2. 工具查找与长期记忆只读扩展端口
+export type ToolSource = "builtin" | "mcp";
+
 export interface ToolLookup {
   listAll(): ReadonlyArray<OryxTool>;
   getForProfile(profile: AgentProfile): ReadonlyArray<OryxTool>;
   getAllowedTool(toolName: string, profile: AgentProfile): OryxTool | undefined;
+  /** Optional metadata lookup for observability; omitted by legacy minimal mocks. */
+  getToolSource?(toolName: string, profile: AgentProfile): ToolSource | undefined;
 }
 
 export interface LongTermMemoryReader {

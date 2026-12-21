@@ -66,8 +66,7 @@ function isSensitiveKey(key: string, value: unknown): boolean {
   const normalized = normalizeKey(key);
   if (
     SAFE_NUMERIC_TOKEN_KEYS.has(normalized) &&
-    typeof value === "number" &&
-    Number.isFinite(value)
+    (value === null || (typeof value === "number" && Number.isFinite(value)))
   ) {
     return false;
   }

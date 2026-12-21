@@ -6,13 +6,25 @@ export { ReActLoop } from "./agent/react-loop.js";
 export { buildAgentSessionId, SessionManager } from "./agent/session-manager.js";
 export { ToolExecutor } from "./agent/tool-executor.js";
 export {
+  type AgentRunContext,
+  type AgentRunCounters,
+  type AgentRunFailureMeta,
+  type AgentRunScopePatch,
+  type AgentRunStage,
+  type AgentRunStoreMode,
   createTraceId,
+  getAgentRunContext,
   getCurrentAgentProfile,
   getRequestContext,
   getTraceId,
   type ProfileContext,
   type RequestContext,
+  readAgentRunFailure,
+  recordAgentCounter,
+  runWithAgentContext,
   runWithRequestContext,
+  tagAgentRunFailure,
+  withAgentScope,
 } from "./context/request-context.js";
 export * from "./contracts/agent-runtime.js";
 export type { AppInfo, HealthPayload } from "./contracts/index.js";
@@ -34,6 +46,14 @@ export {
   type ValidationIssueItem,
 } from "./http/api-response.js";
 export {
+  isValidToolCallId,
+  type LlmFailureReason,
+  resolveSafeToolName,
+  TOOL_CALL_ID_RE,
+  type ToolBatchRejectReason,
+  type ToolFailureReason,
+} from "./logger/agent-log.js";
+export {
   cloneResponseWithTraceId,
   formatDurationMs,
   getHttpAccessLevel,
@@ -42,7 +62,12 @@ export {
   normalizeHttpPath,
   resolveTraceId,
 } from "./logger/http-trace.js";
-export { type CreateLoggerOptions, createLogger, type Logger } from "./logger/logger.js";
+export {
+  type AgentRuntimeLogger,
+  type CreateLoggerOptions,
+  createLogger,
+  type Logger,
+} from "./logger/logger.js";
 export {
   boundedAuditText,
   redactAuditPayload,
