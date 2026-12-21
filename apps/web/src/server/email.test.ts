@@ -1,4 +1,5 @@
-import { isOryxError } from "@oryxjs/core";
+import { Writable } from "node:stream";
+import { createLogger, isOryxError } from "@oryxjs/core";
 import type { SendMailOptions } from "nodemailer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { escapeHtml, parseSmtpConfig, sendMagicLinkEmail } from "./email";
@@ -58,7 +59,7 @@ describe("email server mailer", () => {
     expect(infoSpy).not.toHaveBeenCalled();
   });
 
-  it("logs via structured logger only in development when SMTP is unconfigured", async () => {
+  it("logs via dedicated preview logger only when NODE_ENV is explicitly development and omits recipient email", async () => {
     const infoSpy = vi.fn();
     await sendMagicLinkEmail("dev@example.com", "http://localhost:3000/verify?token=abc", {
       env: {},
@@ -67,9 +68,55 @@ describe("email server mailer", () => {
     });
 
     expect(infoSpy).toHaveBeenCalledWith(
-      { to: "dev@example.com", url: "http://localhost:3000/verify?token=abc" },
+      {
+        module: "auth",
+        event: "magic_link_dev_preview",
+        url: "http://localhost:3000/verify?token=abc",
+      },
       "magic_link_dev_preview",
     );
+    expect(JSON.stringify(infoSpy.mock.calls)).not.toContain("dev@example.com");
+  });
+
+  it("rejects unconfigured SMTP when NODE_ENV is missing or not explicitly development", async () => {
+    for (const envValue of [undefined, "", "test", "staging", "production"]) {
+      const infoSpy = vi.fn();
+      let caught: unknown;
+      try {
+        await sendMagicLinkEmail("user@example.com", "http://localhost:3000/verify?token=secret", {
+          env: envValue === undefined ? {} : { NODE_ENV: envValue },
+          logger: { info: infoSpy },
+        });
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(isOryxError(caught)).toBe(true);
+      expect(infoSpy).not.toHaveBeenCalled();
+    }
+  });
+
+  it("keeps ordinary createLogger redacting url even when event is magic_link_dev_preview", () => {
+    const chunks: string[] = [];
+    const destination = new Writable({
+      write(chunk, _encoding, callback) {
+        chunks.push(String(chunk));
+        callback();
+      },
+    });
+    const ordinaryLogger = createLogger({ level: "info", pretty: false, destination });
+    ordinaryLogger.info(
+      {
+        module: "auth",
+        event: "magic_link_dev_preview",
+        url: "http://localhost:3000/api/auth/magic-link/verify?token=should-redact-01",
+      },
+      "magic_link_dev_preview",
+    );
+
+    const output = chunks.join("");
+    expect(output).not.toContain("should-redact-01");
+    expect(output).toContain("[REDACTED]");
   });
 
   it("sends escaped HTML email via SMTP transport when configured", async () => {

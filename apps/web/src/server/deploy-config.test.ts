@@ -6,6 +6,9 @@ import { describe, expect, it } from "vitest";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../../../..");
 
+const shVar = (name: string) => ["$", "{", name, "}"].join("");
+const ghaExpr = (expr: string) => ["$", "{{ ", expr, " }}"].join("");
+
 function readRepoFile(relativePath: string): string {
   return readFileSync(resolve(REPO_ROOT, relativePath), "utf8");
 }
@@ -27,6 +30,21 @@ describe("Phase 3 deployment and security configuration contracts", () => {
     expect(dockerfile).toContain("USER node-app");
     expect(dockerfile).toContain('CMD ["node", "server/start.mjs"]');
 
+    // L4: APP_RELEASE -> ORYX_RELEASE must live after COPY instructions and before USER node-app
+    const lastCopyIndex = dockerfile.lastIndexOf("COPY --from=builder");
+    const argIndex = dockerfile.indexOf("ARG APP_RELEASE=");
+    const envIndex = dockerfile.indexOf(`ENV ORYX_RELEASE=${shVar("APP_RELEASE")}`);
+    const labelIndex = dockerfile.indexOf(
+      `LABEL org.opencontainers.image.version="${shVar("APP_RELEASE")}"`,
+    );
+    const userIndex = dockerfile.indexOf("USER node-app");
+    expect(lastCopyIndex).toBeGreaterThan(-1);
+    expect(argIndex).toBeGreaterThan(lastCopyIndex);
+    expect(envIndex).toBeGreaterThan(argIndex);
+    expect(labelIndex).toBeGreaterThan(argIndex);
+    expect(userIndex).toBeGreaterThan(envIndex);
+    expect(userIndex).toBeGreaterThan(labelIndex);
+
     expect(dockerfile).not.toContain("prisma migrate");
     expect(dockerfile).not.toContain("db push");
     expect(dockerfile).not.toContain("DIRECT_URL");
@@ -40,11 +58,53 @@ describe("Phase 3 deployment and security configuration contracts", () => {
     expect(workflow).toContain("run: pnpm verify");
     expect(workflow).toContain("umask 077");
     expect(workflow).toContain("chmod 600 oryxjs.env");
-    const loopbackBinding = ["127.0.0.1:", "\\$", "{HOST_PORT}:", "\\$", "{CONTAINER_PORT}"].join(
-      "",
-    );
-    expect(workflow).toContain(`-p "${loopbackBinding}"`);
+    expect(workflow).toContain("bash -s <<'EOF'");
+    expect(workflow).toContain(`-p "127.0.0.1:${shVar("HOST_PORT")}:${shVar("CONTAINER_PORT")}"`);
     expect(workflow).toContain("if: always()");
+
+    // L4: build-arg APP_RELEASE across all build branches, graceful stop, json-file rotation, never in .env
+    expect(workflow).toContain(`IMAGE_TAG='${ghaExpr("steps.tags.outputs.image_tag")}'`);
+    const buildArgMatches = workflow.match(/--build-arg "APP_RELEASE=\$\{IMAGE_TAG\}"/g) ?? [];
+    expect(buildArgMatches.length).toBe(3);
+
+    expect(workflow).toContain(`docker container inspect "${shVar("CONTAINER_NAME")}"`);
+    expect(workflow).toContain(`docker stop --time 15 "${shVar("CONTAINER_NAME")}"`);
+    expect(workflow).toContain(`docker rm "${shVar("CONTAINER_NAME")}"`);
+    expect(workflow).not.toContain("docker rm -f");
+
+    expect(workflow).toContain("--stop-timeout 15");
+    expect(workflow).toContain("--log-driver json-file");
+    expect(workflow).toContain("--log-opt max-size=20m");
+    expect(workflow).toContain("--log-opt max-file=5");
+
+    const envRenderStart = workflow.indexOf("- name: Render .env from secrets");
+    const envRenderEnd = workflow.indexOf("- name: Setup SSH key");
+    expect(envRenderStart).toBeGreaterThan(-1);
+    expect(envRenderEnd).toBeGreaterThan(envRenderStart);
+    const envRenderBlock = workflow.slice(envRenderStart, envRenderEnd);
+    expect(envRenderBlock).not.toContain("ORYX_RELEASE");
+    expect(envRenderBlock).not.toContain("APP_RELEASE");
+
+    // L4: Wait for health splits polling & log fetching into two SSH calls and filters fail-closed via jq
+    const healthStart = workflow.indexOf("- name: Wait for health on server");
+    const healthEnd = workflow.indexOf("- name: Cleanup local secrets");
+    expect(healthStart).toBeGreaterThan(-1);
+    expect(healthEnd).toBeGreaterThan(healthStart);
+    const healthBlock = workflow.slice(healthStart, healthEnd);
+    const sshCalls = healthBlock.match(/ssh tencent\b/g) ?? [];
+    expect(sshCalls.length).toBe(2);
+    expect(healthBlock).toContain(`--filter "name=^/${shVar("CONTAINER_NAME")}$"`);
+    expect(healthBlock).toContain("State.ExitCode");
+    expect(healthBlock).toContain("State.OOMKilled");
+    expect(healthBlock).toContain("RestartCount");
+    expect(healthBlock).toContain(`docker logs --tail=200 '${ghaExpr("env.CONTAINER_NAME")}' 2>&1`);
+    expect(healthBlock).toContain("jq -Rc -s -f .github/scripts/filter-ci-logs.jq");
+    expect(healthBlock).toContain("filter_unavailable");
+    expect(healthBlock).toContain("filter_failed");
+    expect(healthBlock).not.toContain("docker rm");
+    expect(healthBlock).not.toContain(
+      `docker logs --tail=200 "${shVar("CONTAINER_NAME")}" || true`,
+    );
 
     const requiredSecrets = [
       "ORYX_DATABASE_URL",
@@ -130,6 +190,20 @@ describe("Phase 3 deployment and security configuration contracts", () => {
     expect(deploymentDoc).toContain("403");
     expect(deploymentDoc).toContain("/api/v1/me");
     expect(deploymentDoc).toContain("/console");
+
+    // L4: rollback matches deploy params, graceful stop, rotation, export note, pre-L4 note, Compose note, release query
+    expect(deploymentDoc).toContain("docker stop --time 15");
+    expect(deploymentDoc).not.toContain("docker rm -f oryxjs");
+    expect(deploymentDoc).toContain("--stop-timeout 15");
+    expect(deploymentDoc).toContain("--log-driver json-file");
+    expect(deploymentDoc).toContain("--log-opt max-size=20m");
+    expect(deploymentDoc).toContain("--log-opt max-file=5");
+    expect(deploymentDoc).toContain("ORYX_RELEASE");
+    expect(deploymentDoc).toContain("docker-compose.yml");
+    expect(deploymentDoc).toContain("select(.release == $rel)");
+    expect(deploymentDoc).toContain("docker logs -t");
+    expect(deploymentDoc).toContain("早于 L4");
+    expect(deploymentDoc).toContain("导出");
 
     expect(deploymentDoc).not.toContain("EC2_");
     expect(deploymentDoc).not.toContain("auth_basic_user_file");

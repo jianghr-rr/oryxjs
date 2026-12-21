@@ -1,14 +1,19 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { createLogger } from "@oryxjs/core";
+import { createLogger, validateReleaseTag } from "@oryxjs/core";
 import { disconnectDb } from "@oryxjs/storage";
 import { serve } from "srvx/node";
 import { staticMiddleware } from "srvx/static";
+import { createSrvxRequestLogger } from "./http-logging.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, "..");
 
-const logger = createLogger({ name: "oryxjs-web" });
+const release = validateReleaseTag(process.env.ORYX_RELEASE);
+const logger = createLogger({
+  name: "oryxjs-web",
+  ...(release ? { release } : {}),
+});
 
 function parsePort(rawPort) {
   const port = Number(rawPort ?? "3000");
@@ -31,38 +36,7 @@ if (typeof fetchHandler !== "function") {
   );
 }
 
-const requestLoggerMiddleware = async (request, next) => {
-  const startedAt = performance.now();
-  const url = new URL(request.url);
-  try {
-    const response = await next();
-    const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
-    const traceId = response.headers.get("x-trace-id") ?? undefined;
-    logger.info(
-      {
-        method: request.method,
-        path: url.pathname,
-        status: response.status,
-        durationMs,
-        ...(traceId ? { traceId } : {}),
-      },
-      "http_request",
-    );
-    return response;
-  } catch (error) {
-    const durationMs = Math.round((performance.now() - startedAt) * 100) / 100;
-    logger.error(
-      {
-        err: error,
-        method: request.method,
-        path: url.pathname,
-        durationMs,
-      },
-      "http_request_failed",
-    );
-    throw error;
-  }
-};
+const requestLoggerMiddleware = createSrvxRequestLogger({ logger });
 
 const clientDir = resolve(appRoot, "dist/client");
 const immutableAssetsMiddleware = staticMiddleware({
@@ -93,9 +67,10 @@ await server.ready();
 
 logger.info(
   {
+    module: "server",
+    event: "server_started",
     host: hostname,
     port,
-    url: server.url ?? `http://${hostname}:${port}`,
     nodeEnv: process.env.NODE_ENV ?? "development",
   },
   "server_started",
@@ -109,10 +84,18 @@ async function shutdown(signal) {
     return;
   }
   shuttingDown = true;
-  logger.info({ signal }, "server_stopping");
+  logger.info({ module: "server", event: "server_stopping", signal }, "server_stopping");
 
   const forceTimer = setTimeout(() => {
-    logger.error({ signal, timeoutMs: SHUTDOWN_TIMEOUT_MS }, "server_shutdown_timeout");
+    logger.error(
+      {
+        module: "server",
+        event: "server_shutdown_timeout",
+        signal,
+        timeoutMs: SHUTDOWN_TIMEOUT_MS,
+      },
+      "server_shutdown_timeout",
+    );
     process.exit(1);
   }, SHUTDOWN_TIMEOUT_MS);
   forceTimer.unref();
@@ -121,11 +104,14 @@ async function shutdown(signal) {
     await server.close();
     await disconnectDb();
     clearTimeout(forceTimer);
-    logger.info({ signal }, "server_stopped");
+    logger.info({ module: "server", event: "server_stopped", signal }, "server_stopped");
     process.exit(0);
   } catch (error) {
     clearTimeout(forceTimer);
-    logger.error({ err: error, signal }, "server_shutdown_failed");
+    logger.error(
+      { module: "server", event: "server_shutdown_failed", err: error, signal },
+      "server_shutdown_failed",
+    );
     process.exit(1);
   }
 }

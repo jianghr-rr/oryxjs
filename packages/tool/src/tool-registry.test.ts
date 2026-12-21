@@ -35,4 +35,12 @@ it("uses one authorization rule and prevents external overrides", () => {
   const grantedProfile = { ...ungrantedProfile, mcpServers: ["github"] };
   expect(registry.getForProfile(grantedProfile)).toEqual([serverScoped]);
   expect(registry.getAllowedTool("gh_issue", grantedProfile)).toBe(serverScoped);
+
+  // PC-2 Option A: getToolSource only exposes authorized tool sources
+  expect(registry.getToolSource("shell", profile)).toBe("builtin");
+  expect(registry.getToolSource("external", profile)).toBe("mcp");
+  expect(registry.getToolSource("hidden", profile)).toBeUndefined();
+  expect(registry.getToolSource("unknown", profile)).toBeUndefined();
+  expect(registry.getToolSource("gh_issue", ungrantedProfile)).toBeUndefined();
+  expect(registry.getToolSource("gh_issue", grantedProfile)).toBe("mcp");
 });

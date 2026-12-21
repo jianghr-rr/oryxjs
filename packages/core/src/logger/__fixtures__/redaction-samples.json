@@ -1,0 +1,96 @@
+{
+  "description": "Pure synthetic redaction test samples for L1/L2/L3/L5 logging verification. Contains ZERO real credentials.",
+  "sensitiveKeys": {
+    "password": "synth-pw-value-01",
+    "PASSWD": "synth-passwd-value-02",
+    "api_key": "synth-apikey-value-03",
+    "X-API-Key": "synth-xapikey-value-04",
+    "clientSecret": "synth-secret-value-05",
+    "Authorization": "Bearer synth-bearer-token-06",
+    "cookie": "session=synth-cookie-value-07",
+    "Set-Cookie": "auth=synth-setcookie-value-08; HttpOnly",
+    "webhook_url": "https://hooks.example.test/synth-webhook-09",
+    "connectionString": "postgresql://synthuser:synthdbpass@db.example.test:5432/oryx",
+    "DATABASE_URL": "postgres://synthuser2:synthdbpass2@db.example.test:5432/oryx",
+    "DIRECT_URL": "postgres://synthdirect:synthdirectpass@db.example.test:5432/oryx",
+    "nested": {
+      "level2": {
+        "access-token": "synth-access-token-10",
+        "refresh_token": "synth-refresh-token-11",
+        "items": [
+          {
+            "idToken": "synth-id-token-12"
+          },
+          {
+            "auth_token": "synth-auth-token-13",
+            "safeLabel": "non-sensitive-entry"
+          }
+        ]
+      }
+    }
+  },
+  "safeCounts": {
+    "totalTokens": 1536,
+    "inputTokens": 1024,
+    "outputTokens": 512,
+    "promptTokens": 900,
+    "completionTokens": 400,
+    "cachedTokens": 124,
+    "tokenCount": 1536,
+    "maxTokens": 4096
+  },
+  "nonNumericTokenCount": {
+    "tokenCount": "synth-not-a-number-secret-14"
+  },
+  "sensitiveTexts": {
+    "bearer": "Upstream failed with Bearer synth-inline-bearer-15",
+    "basic": "Header was Basic synth-inline-basic-16",
+    "openaiKey": "Rejected key sk-synth0123456789abcdef",
+    "githubKey": "Rejected key ghp_synth0123456789abcdef",
+    "dbUrl": "Cannot connect to postgresql://demo:synthInlinePass17@localhost:5432/app",
+    "magicLink": "http://localhost:3000/api/auth/magic-link/verify?token=synth-magic-token-18&callbackURL=/console",
+    "cookieText": "set-cookie: better-auth.session_token=synth-cookie-text-19; Path=/",
+    "webhookText": "webhook_url=https://hooks.example.test/synth-webhook-text-20"
+  },
+  "interpolationSamples": {
+    "template": "Auth header %s failed for %s",
+    "args": ["Bearer synth-interp-21", "sk-synthinterp22"]
+  },
+  "errorSamples": {
+    "message": "Query failed on postgresql://erruser:synthErrPass23@db.example.test/oryx with token=synth-err-token-24",
+    "code": "ECONNRESET",
+    "sql": "SELECT * FROM users WHERE email = 'synth@example.test'"
+  },
+  "forbiddenLeaks": [
+    "synth-pw-value-01",
+    "synth-passwd-value-02",
+    "synth-apikey-value-03",
+    "synth-xapikey-value-04",
+    "synth-secret-value-05",
+    "synth-bearer-token-06",
+    "synth-cookie-value-07",
+    "synth-setcookie-value-08",
+    "synth-webhook-09",
+    "synthdbpass",
+    "synthdbpass2",
+    "synthdirectpass",
+    "synth-access-token-10",
+    "synth-refresh-token-11",
+    "synth-id-token-12",
+    "synth-auth-token-13",
+    "synth-not-a-number-secret-14",
+    "synth-inline-bearer-15",
+    "synth-inline-basic-16",
+    "sk-synth0123456789abcdef",
+    "ghp_synth0123456789abcdef",
+    "synthInlinePass17",
+    "synth-magic-token-18",
+    "synth-cookie-text-19",
+    "synth-webhook-text-20",
+    "synth-interp-21",
+    "sk-synthinterp22",
+    "synthErrPass23",
+    "synth-err-token-24",
+    "SELECT * FROM users"
+  ]
+}

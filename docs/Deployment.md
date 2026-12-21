@@ -74,6 +74,7 @@ DIRECT_URL="postgresql://postgres.<project-ref>:<password>@<pooler-host>:5432/po
 - **仅限 `main` 分支**：`quality` 与 `deploy` 两个 job 均显式设置 `if: github.ref == 'refs/heads/main'`；在非 `main` 分支手动触发 `workflow_dispatch` 时两个 job 均会 skipped。
 - **发布前全量验证**：`deploy` 依赖 `quality`（执行 `pnpm install --frozen-lockfile && pnpm verify`），门禁未通过不会触发构建或替换容器。
 - **并发互斥**：使用 `concurrency: group: deploy-oryxjs-tencent-cloud`（`cancel-in-progress: false`），串行保护单机 BuildKit 构建与容器切换。
+- **版本固化、轮转与失败安全诊断（L4）**：构建阶段通过 `--build-arg "APP_RELEASE=sha-${SHORT_SHA}"` 将实际镜像版本固化为镜像内 `ENV ORYX_RELEASE`（不写入 `/opt/oryxjs/.env`）；替换前先 `docker stop --time 15` 优雅停机再 `docker rm`；容器启用 `--stop-timeout 15` 与 `json-file` 轮转（`max-size=20m`、`max-file=5`）；健康检查失败时保留现场不自动回滚，并在 runner 端经 `.github/scripts/filter-ci-logs.jq`（fail-closed）仅输出受控 JSON 白名单摘要。
 
 ### 1.6 宝塔面板 Nginx 反向代理安全基线
 
@@ -123,6 +124,7 @@ docker compose up -d --build
   ```
 - 如根目录存在 `.env`，会自动加载（缺失时不影响 `postgres` 启动）；容器内连接同 Compose 网络的 Postgres 应使用主机名 `postgres:5432`（例如 `DATABASE_URL=postgresql://oryxjs:oryxjs@postgres:5432/oryxjs`）；
 - 本地工作区数据挂载在 `./.oryxjs:/app/.oryxjs`（已被 `.gitignore` 忽略）。
+- **边界提示**：根目录 `docker-compose.yml` 仅用于本地验证与快速自托管；修改它不会自动影响线上 `docker run` 发布流水线或手动回滚参数。
 
 ### 2.3 基础探活与鉴权验收端点
 
@@ -145,7 +147,14 @@ curl -sS -I http://127.0.0.1:3000/console                                   # �
 
 ## 3. 手动回滚
 
-自动部署在健康检查失败时会输出容器日志并**保留现场不自动回滚**。每次部署都会在服务器保留精确的 `oryxjs:sha-<7位>` 镜像标签，排查后可手动切回上一个稳定版本（注意核对目标回滚版本是否与当前外部数据库 Schema 兼容）：
+自动部署在健康检查失败时会输出经白名单过滤的安全诊断摘要（完整原始日志仅留在服务器容器现场）并**保留现场不自动回滚**。每次部署都会在服务器保留精确的 `oryxjs:sha-<7位>` 镜像标签，排查后可手动切回上一个稳定版本（注意核对目标回滚版本是否与当前外部数据库 Schema 兼容）。
+
+> [!WARNING]
+> **旧容器删除与版本边界**：
+> - 在接入集中日志平台（L5/L6）前，日志仅随当前容器生命周期保留；执行 `docker rm` 后，未提前导出的旧容器日志将**不可恢复**（本阶段不承诺跨版本历史留存）。
+> - `json-file` 的 `max-size=20m` / `max-file=5` 为起步建议容量上限（单容器约 100 MB），不等同于固定保留天数，实际可补读时长取决于写入速率；目标宿主 `/etc/docker/daemon.json` 是否覆盖该选项需另行核实。
+> - **严禁**手工在 `/opt/oryxjs/.env` 中写入 `ORYX_RELEASE` 或 `APP_RELEASE`（否则 `--env-file` 会覆盖目标镜像固化的版本元数据）。
+> - 若回滚目标为**早于 L4** 的旧镜像，其自身未固化版本元数据且不输出 `release` 字段，属正常兼容行为，勿据此误判回滚失败。
 
 ```bash
 # 1. 查看服务器本机保留的 oryxjs 镜像版本
@@ -154,19 +163,70 @@ docker images oryxjs
 # 2. 指定要回滚的目标 tag（将 <old_sha7> 替换为目标 7 位 commit SHA）
 TARGET_IMAGE="oryxjs:sha-<old_sha7>"
 
-# 3. 替换容器并重启（强制仅绑定 127.0.0.1:3020）
-docker rm -f oryxjs
+# 3. 可选：删除旧容器前导出所需日志留档（建议写入受限目录，避免公开传播）
+# docker logs oryxjs > "/opt/oryxjs/backup-oryxjs-$(date +%Y%m%d-%H%M%S).log" 2>&1
+
+# 4. 优雅停止并移除旧容器（预留 15 秒，高于应用内部 10 秒强退期限）
+if docker container inspect oryxjs >/dev/null 2>&1; then
+  docker stop --time 15 oryxjs
+  docker rm oryxjs
+fi
+
+# 5. 使用与自动发布完全一致的参数启动目标镜像（强制仅绑定 127.0.0.1:3020）
 docker run -d \
   --name oryxjs \
+  --stop-timeout 15 \
+  --log-driver json-file \
+  --log-opt max-size=20m \
+  --log-opt max-file=5 \
   -p 127.0.0.1:3020:3000 \
   -v /opt/oryxjs/data:/app/.oryxjs \
   --env-file /opt/oryxjs/.env \
   --restart unless-stopped \
   "${TARGET_IMAGE}"
 
-# 4. 可选：将 :latest 同步回滚到目标镜像
+# 6. 可选：将 :latest 同步回滚到目标镜像
 docker image tag "${TARGET_IMAGE}" oryxjs:latest
 
-# 5. 验证健康状态
+# 7. 验证健康状态与日志中的实际版本标识（早于 L4 的旧镜像会自然省略 release）
 curl -fsS http://127.0.0.1:3020/health
+docker logs --tail 20 oryxjs 2>&1 |
+  jq -Rc 'fromjson? | objects | {event, release, status, traceId}'
 ```
+
+---
+
+## 4. 日志排查（Docker + `jq`）
+
+应用访问与业务诊断日志使用统一结构化字段（`module`、`event`、`traceId`、`path`、`status`、`durationMs`），完整字段约定、样本与排查细则见 [应用结构化日志设计 §6](structured-logging-design.md#6-查看和查询日志)。
+
+在部署主机上需先安装 `jq`。**不要加 `docker logs -t`**，否则额外时间前缀会破坏 JSON 行结构。
+
+```bash
+# 按响应头 x-trace-id 查询单次请求（容忍第三方非 JSON 行）
+docker logs --since 15m oryxjs 2>&1 |
+  jq -Rc --arg id '<x-trace-id>' 'fromjson? | objects | select(.traceId == $id)'
+
+# 最近 1 小时错误与 HTTP 5xx（兼容旧版 info 级 500；包含诊断行用于找线索）
+docker logs --since 1h oryxjs 2>&1 |
+  jq -Rc 'fromjson? | objects | select((.level // 0) >= 50 or (.status // 0) >= 500)'
+
+# 最近 1 小时耗时 >= 1 秒的访问（排除探活和静态资源；统计请求量仅数访问事件）
+docker logs --since 1h oryxjs 2>&1 |
+  jq -Rc 'fromjson? | objects |
+    select((.event // .msg) == "http_request" or (.event // .msg) == "http_request_failed") |
+    select((.durationMs // 0) >= 1000 and .path != "/health" and ((.path // "") | startswith("/assets/") | not)) |
+    {time, traceId, method, path, status, durationMs}'
+
+# 按实际镜像版本 release 筛选（容忍缺失 release 的早于 L4 旧日志与非 JSON 行）
+docker logs --since 1h oryxjs 2>&1 |
+  jq -Rc --arg rel 'sha-<7位>' 'fromjson? | objects | select(.release == $rel)'
+
+# 实时跟随访问事件
+docker logs --tail 50 -f oryxjs 2>&1 |
+  jq -Rc --unbuffered 'fromjson? | objects | select((.event // .msg) == "http_request" or (.event // .msg) == "http_request_failed")'
+```
+
+- **无命中时检查**：时间窗口（`--since`）、运行时 `LOG_LEVEL`（部署默认为 `info`）、容器是否已被替换（旧容器删除前须单独导出，本阶段不提供跨版本日志恢复）、目标镜像是否早于 L4（无 `release` 字段）、请求是否未到达应用（浏览器缓存命中或 Nginx 直接返回的 `/metrics` 403）、或误加了 `docker logs -t`。
+- **仅当请求确实触发了 Agent 持久化调用时**：按 [设计 §6.3](structured-logging-design.md#63-仅当请求确实触发了-agent-调用) 用同一 `traceId` 查询既有 `llm_calls` / `tool_invocations` 审计表。
+- **跨发布集中查询（L5 / L6）**：独立日志平台配置位于 [`deploy/observability/`](../deploy/observability/)，演练、L6 生产前置检查、上线、容量校准与暂停回退手册见 [`specs/017-logging-platform/quickstart.md`](../specs/017-logging-platform/quickstart.md) 及 [日志平台设计](logging-platform-design.md)。在完成 L6 生产接入前，旧容器删除前仍须按 §3 单独导出留档。

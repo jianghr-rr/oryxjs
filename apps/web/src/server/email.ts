@@ -1,7 +1,6 @@
 import { type Logger, OryxError } from "@oryxjs/core";
 import { createTransport, type SendMailOptions } from "nodemailer";
 import { z } from "zod";
-import { webLogger } from "~/server/logger";
 
 if (Reflect.get(globalThis, "window") !== undefined) {
   throw new Error("~/server/email is server-only and must not be imported in client code");
@@ -72,7 +71,36 @@ export function parseSmtpConfig(env: NodeJS.ProcessEnv = process.env): SmtpConfi
 }
 
 /**
- * Sends a magic-link authentication email via SMTP, or logs in development only.
+ * Dedicated local preview channel for explicit `NODE_ENV=development` without SMTP.
+ * Security tightening over specs/005-web-auth-linear-ui/spec.md FR-005:
+ * - Isolated from ordinary createLogger/webLogger so no event name can bypass redaction.
+ * - Uses controlled process.stdout.write single-line JSON (zero new dependency, no console.log).
+ * - Omits recipient email `to`. Dev logs must NOT be treated as shareable redacted samples.
+ */
+function createDevMagicLinkPreviewLogger(): Pick<Logger, "info"> {
+  return {
+    info(obj: unknown, msg?: string) {
+      const payload =
+        typeof obj === "object" && obj !== null ? (obj as Record<string, unknown>) : { value: obj };
+      const line = JSON.stringify({
+        time: Date.now(),
+        level: 30,
+        name: "oryxjs-web",
+        ...payload,
+        msg: msg ?? "magic_link_dev_preview",
+      });
+      try {
+        process.stdout.write(`${line}\n`);
+      } catch {
+        // Never break login preview flow if stdout cannot be written.
+      }
+    },
+  };
+}
+
+/**
+ * Sends a magic-link authentication email via SMTP, or emits an isolated local preview
+ * ONLY when `NODE_ENV` is explicitly `"development"` and SMTP is completely unconfigured.
  */
 export async function sendMagicLinkEmail(
   to: string,
@@ -80,13 +108,16 @@ export async function sendMagicLinkEmail(
   deps?: SendMagicLinkDeps,
 ): Promise<void> {
   const env = deps?.env ?? process.env;
-  const nodeEnv = deps?.nodeEnv ?? env.NODE_ENV ?? "development";
+  const nodeEnv = deps?.nodeEnv ?? env.NODE_ENV;
   const config = parseSmtpConfig(env);
 
   if (!config) {
     if (nodeEnv === "development") {
-      const logger = deps?.logger ?? webLogger;
-      logger.info({ to, url }, "magic_link_dev_preview");
+      const previewLogger = deps?.logger ?? createDevMagicLinkPreviewLogger();
+      previewLogger.info(
+        { module: "auth", event: "magic_link_dev_preview", url },
+        "magic_link_dev_preview",
+      );
       return;
     }
 

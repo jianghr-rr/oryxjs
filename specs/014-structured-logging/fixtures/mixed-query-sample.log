@@ -1,0 +1,10 @@
+prisma:warn Connection pool latency elevated (non-JSON third-party diagnostic line)
+{"time":1797638400123,"level":40,"name":"oryxjs-web","module":"api","event":"api_error","traceId":"demo-me-01","status":401,"code":"UNAUTHORIZED","msg":"Authentication required"}
+{"time":1797638400124,"level":40,"name":"oryxjs-web","module":"http","event":"http_request","traceId":"demo-me-01","method":"GET","path":"/api/v1/me","status":401,"durationMs":4.27,"msg":"http_request"}
+{"time":1797638401000,"level":50,"name":"oryxjs-web","module":"api","event":"api_error","traceId":"demo-5xx-01","status":500,"code":"INTERNAL_ERROR","msg":"Internal server error"}
+{"time":1797638401002,"level":50,"name":"oryxjs-web","module":"http","event":"http_request","traceId":"demo-5xx-01","method":"GET","path":"/api/v1/me","status":500,"durationMs":12.8,"msg":"http_request"}
+{"time":1797638402000,"level":30,"name":"oryxjs-web","traceId":"legacy-500-01","method":"GET","path":"/api/v1/ping","status":500,"durationMs":1450.25,"msg":"http_request"}
+{"time":1797638403000,"level":30,"name":"oryxjs-web","module":"http","event":"http_request","traceId":"demo-slow-01","method":"GET","path":"/api/v1/ping","status":200,"durationMs":1280.5,"msg":"http_request"}
+{"time":1797638404000,"level":30,"name":"oryxjs-web","module":"http","event":"http_request","traceId":"demo-health-slow","method":"GET","path":"/health","status":200,"durationMs":1500,"msg":"http_request"}
+{"time":1797638405000,"level":30,"name":"oryxjs-web","module":"http","event":"http_request","traceId":"demo-asset-slow","method":"GET","path":"/assets/*","status":200,"durationMs":1600,"msg":"http_request"}
+{"time":1797638406000,"level":40,"name":"oryxjs-web","module":"http","event":"http_request_failed","traceId":"demo-abort-01","method":"GET","path":"/api/v1/ping","reason":"aborted","durationMs":33.4,"msg":"http_request_failed"}

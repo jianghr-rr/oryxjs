@@ -110,6 +110,11 @@ COPY --from=builder --chown=node-app:nodejs \
 COPY --from=builder --chown=node-app:nodejs \
      /repo/apps/web/package.json              ./package.json
 
+# L4: 仅在最终 runner 尾部固化构建版本元数据，避免 commit SHA 变化失效上方构建与 COPY 层缓存
+ARG APP_RELEASE=
+ENV ORYX_RELEASE=${APP_RELEASE}
+LABEL org.opencontainers.image.version="${APP_RELEASE}"
+
 USER node-app
 
 EXPOSE 3000

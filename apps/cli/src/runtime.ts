@@ -77,9 +77,13 @@ export async function chat(ctx: CliContext, agent: string, user: string, ephemer
               context: new ContextLoader(ctx.root, ctx.logger, { allowedProviderNames }),
               tools,
             }),
-            executor: new ToolExecutor(tools, stores.tool),
+            executor: new ToolExecutor(tools, stores.tool, ctx.logger),
+            logger: ctx.logger,
           });
-          const service = new AgentService(new SessionManager(stores.sessions), loop);
+          const service = new AgentService(new SessionManager(stores.sessions), loop, {
+            logger: ctx.logger,
+            storeMode: ephemeral ? "memory" : "postgres",
+          });
           await new CliChannel(ctx.io, service, terminal).run(ctx.root, profile, user);
         },
       );

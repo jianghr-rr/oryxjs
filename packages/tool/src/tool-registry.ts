@@ -4,9 +4,10 @@ import {
   type Logger,
   type OryxTool,
   type ToolLookup,
+  type ToolSource,
 } from "@oryxjs/core";
 
-type Source = "builtin" | "mcp";
+type Source = ToolSource;
 interface RegistryEntry {
   readonly tool: OryxTool;
   readonly source: Source;
@@ -28,7 +29,13 @@ export class ToolRegistry implements ToolLookup {
     const existing = this.entries.get(tool.name);
     if (existing) {
       this.logger.warn(
-        { source, existing: existing.source, tool: tool.name },
+        {
+          module: "tool",
+          event: "tool_duplicate_ignored",
+          source,
+          existing: existing.source,
+          tool: tool.name,
+        },
         "Duplicate tool ignored",
       );
       return false;
@@ -57,5 +64,9 @@ export class ToolRegistry implements ToolLookup {
   getAllowedTool(name: string, profile: AgentProfile) {
     const entry = this.entries.get(name);
     return entry && isAuthorized(entry, profile) ? entry.tool : undefined;
+  }
+  getToolSource(name: string, profile: AgentProfile): ToolSource | undefined {
+    const entry = this.entries.get(name);
+    return entry && isAuthorized(entry, profile) ? entry.source : undefined;
   }
 }
