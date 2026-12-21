@@ -1,7 +1,7 @@
 {
   "uid": "oryxjs-web-logs",
   "title": "OryxJS Web Logs (Read-Only)",
-  "description": "Production Web structured logs overview (Q3 Option A). Separates /health and /assets/*; counts HTTP access events only for volume and 5xx.",
+  "description": "Production Web structured logs overview (Q3 Option A). Excludes /health, /assets/*, and /metrics scrape traffic from business stats while keeping raw /metrics logs available in Explore.",
   "tags": ["oryxjs", "logs", "web"],
   "timezone": "browser",
   "schemaVersion": 39,
@@ -63,14 +63,14 @@
     {
       "id": 1,
       "type": "timeseries",
-      "title": "业务请求量（仅访问事件，排除探活与静态资源）",
+      "title": "业务请求量（仅访问事件，排除探活、静态资源与指标抓取）",
       "datasource": { "type": "loki", "uid": "oryxjs-loki" },
       "gridPos": { "h": 7, "w": 8, "x": 0, "y": 0 },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "loki", "uid": "oryxjs-loki" },
-          "expr": "sum(count_over_time({service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request\" or msg=\"http_request\" | path != \"/health\" | path != \"/assets/*\" | __error__=\"\" [1m]))",
+          "expr": "sum(count_over_time({service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request\" or msg=\"http_request\" | path != \"/health\" | path != \"/assets/*\" | path != \"/metrics\" | __error__=\"\" [1m]))",
           "legendFormat": "req/min"
         }
       ],
@@ -88,7 +88,7 @@
         {
           "refId": "A",
           "datasource": { "type": "loki", "uid": "oryxjs-loki" },
-          "expr": "sum(count_over_time({service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request\" or msg=\"http_request\" | status=~\"5[0-9]{2}\" | __error__=\"\" [1m]))",
+          "expr": "sum(count_over_time({service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request\" or msg=\"http_request\" | status=~\"5[0-9]{2}\" | path != \"/metrics\" | __error__=\"\" [1m]))",
           "legendFormat": "5xx/min"
         }
       ],
@@ -106,7 +106,7 @@
         {
           "refId": "A",
           "datasource": { "type": "loki", "uid": "oryxjs-loki" },
-          "expr": "sum by (reason) (count_over_time({service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request_failed\" | __error__=\"\" [1m]))",
+          "expr": "sum by (reason) (count_over_time({service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request_failed\" | path != \"/metrics\" | __error__=\"\" [1m]))",
           "legendFormat": "{{reason}}"
         }
       ],
@@ -117,14 +117,14 @@
     {
       "id": 4,
       "type": "timeseries",
-      "title": "P95 请求延迟（ms，排除探活与静态资源）",
+      "title": "P95 请求延迟（ms，排除探活、静态资源与指标抓取）",
       "datasource": { "type": "loki", "uid": "oryxjs-loki" },
       "gridPos": { "h": 7, "w": 24, "x": 0, "y": 7 },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "loki", "uid": "oryxjs-loki" },
-          "expr": "quantile_over_time(0.95, {service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request\" or msg=\"http_request\" | path != \"/health\" | path != \"/assets/*\" | __error__=\"\" | unwrap durationMs | __error__=\"\" [5m]) by ()",
+          "expr": "quantile_over_time(0.95, {service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request\" or msg=\"http_request\" | path != \"/health\" | path != \"/assets/*\" | path != \"/metrics\" | __error__=\"\" | unwrap durationMs | __error__=\"\" [5m]) by ()",
           "legendFormat": "p95 ms"
         }
       ],
@@ -139,14 +139,14 @@
     {
       "id": 5,
       "type": "logs",
-      "title": "慢请求列表（>= 1s，排除探活与静态资源）",
+      "title": "慢请求列表（>= 1s，排除探活、静态资源与指标抓取）",
       "datasource": { "type": "loki", "uid": "oryxjs-loki" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
       "targets": [
         {
           "refId": "A",
           "datasource": { "type": "loki", "uid": "oryxjs-loki" },
-          "expr": "{service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request\" or msg=\"http_request\" | durationMs > 1000 | path != \"/health\" | path != \"/assets/*\" | __error__=\"\""
+          "expr": "{service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | event=\"http_request\" or msg=\"http_request\" | durationMs > 1000 | path != \"/health\" | path != \"/assets/*\" | path != \"/metrics\" | __error__=\"\""
         }
       ],
       "options": {
@@ -166,7 +166,7 @@
         {
           "refId": "A",
           "datasource": { "type": "loki", "uid": "oryxjs-loki" },
-          "expr": "{service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | level=~\"50|60\" or status=~\"5[0-9]{2}\" | __error__=\"\""
+          "expr": "{service_name=\"oryxjs-web\", environment=\"$environment\"} |= \"$traceId\" |= \"$release\" | json | level=~\"50|60\" or status=~\"5[0-9]{2}\" | path != \"/metrics\" | __error__=\"\""
         }
       ],
       "options": {

@@ -38,6 +38,7 @@ env:
   HOST_PORT: "3020"
   CONTAINER_PORT: "3000"
   REMOTE_DIR: /opt/oryxjs
+  SCRAPE_NETWORK: oryxjs-scrape
   CLEAR_CACHE: ${{ github.event_name == 'workflow_dispatch' && inputs.clear_cache || false }}
 
 jobs:
@@ -219,6 +220,7 @@ jobs:
             CONTAINER_NAME='${{ env.CONTAINER_NAME }}' \
             HOST_PORT='${{ env.HOST_PORT }}' \
             CONTAINER_PORT='${{ env.CONTAINER_PORT }}' \
+            SCRAPE_NETWORK='${{ env.SCRAPE_NETWORK }}' \
             CLEAR_CACHE='${{ env.CLEAR_CACHE }}' \
             bash -s <<'EOF'
             set -euo pipefail
@@ -281,6 +283,31 @@ jobs:
               --env-file "${REMOTE_DIR}/.env" \
               --restart unless-stopped \
               "${IMAGE_REF}"
+
+            echo "------ connect optional scrape network ${SCRAPE_NETWORK} (non-blocking) ------"
+            if docker network inspect "${SCRAPE_NETWORK}" >/dev/null 2>&1; then
+              NET_DRIVER="$(docker network inspect --format '{{.Driver}}' "${SCRAPE_NETWORK}" 2>/dev/null || true)"
+              NET_INTERNAL="$(docker network inspect --format '{{.Internal}}' "${SCRAPE_NETWORK}" 2>/dev/null || true)"
+              if [ "${NET_DRIVER}" = "bridge" ] && [ "${NET_INTERNAL}" = "true" ]; then
+                CONNECTED_NETS="$(docker container inspect --format '{{range $k, $_ := .NetworkSettings.Networks}}{{$k}} {{end}}' "${CONTAINER_NAME}" 2>/dev/null || true)"
+                case " ${CONNECTED_NETS} " in
+                  *" ${SCRAPE_NETWORK} "*)
+                    echo "container ${CONTAINER_NAME} is already connected to ${SCRAPE_NETWORK}"
+                    ;;
+                  *)
+                    if docker network connect "${SCRAPE_NETWORK}" "${CONTAINER_NAME}"; then
+                      echo "connected ${CONTAINER_NAME} to ${SCRAPE_NETWORK}"
+                    else
+                      echo "::warning::Failed to connect ${CONTAINER_NAME} to ${SCRAPE_NETWORK}; continuing /health gate (Prometheus scrape requires manual follow-up)"
+                    fi
+                    ;;
+                esac
+              else
+                echo "::warning::Scrape network ${SCRAPE_NETWORK} has unexpected attributes (driver=${NET_DRIVER}, internal=${NET_INTERNAL}); skipping connect and continuing /health gate"
+              fi
+            else
+              echo "::warning::Optional scrape network ${SCRAPE_NETWORK} not found; skipping connect and continuing /health gate"
+            fi
 
             echo "------ cleanup build context and dangling images ------"
             rm -rf "${BUILD_DIR}" "${REMOTE_DIR}/build/context.tgz"

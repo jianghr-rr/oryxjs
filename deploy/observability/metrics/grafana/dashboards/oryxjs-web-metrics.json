@@ -1,0 +1,467 @@
+{
+  "uid": "oryxjs-web-metrics",
+  "title": "OryxJS Service Metrics (Read-Only)",
+  "description": "OryxJS Web service Prometheus monitoring (P0 process & scrape health + P1 allowlisted HTTP API metrics). Links to OryxJS Web Logs with preserved time range and environment.",
+  "tags": ["oryxjs", "metrics", "prometheus", "web"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "graphTooltip": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "links": [
+    {
+      "asDropdown": false,
+      "icon": "doc",
+      "includeVars": false,
+      "keepTime": true,
+      "tags": [],
+      "targetBlank": true,
+      "title": "查看同时段 Web 日志 (OryxJS Web Logs)",
+      "tooltip": "跳转至 OryxJS Web Logs 看板并保留当前时间范围与环境筛选",
+      "type": "link",
+      "url": "/d/oryxjs-web-logs?var-environment=${environment}"
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "environment",
+        "label": "Environment",
+        "type": "custom",
+        "query": "production,rehearsal",
+        "current": {
+          "selected": true,
+          "text": "production",
+          "value": "production"
+        },
+        "options": [
+          { "selected": true, "text": "production", "value": "production" },
+          { "selected": false, "text": "rehearsal", "value": "rehearsal" }
+        ],
+        "hide": 0,
+        "multi": false,
+        "includeAll": false
+      },
+      {
+        "name": "route",
+        "label": "API Route",
+        "type": "custom",
+        "query": "/api/v1/ping,/api/v1/me,/api/auth/*",
+        "current": {
+          "selected": true,
+          "text": "All",
+          "value": "$__all"
+        },
+        "options": [
+          { "selected": true, "text": "All", "value": "$__all" },
+          { "selected": false, "text": "/api/v1/ping", "value": "/api/v1/ping" },
+          { "selected": false, "text": "/api/v1/me", "value": "/api/v1/me" },
+          { "selected": false, "text": "/api/auth/*", "value": "/api/auth/*" }
+        ],
+        "hide": 0,
+        "multi": true,
+        "includeAll": true,
+        "allValue": ".+"
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "采集状态（up，不可替代业务探活）",
+      "description": "1 表示最近抓取成功，0 表示抓取失败，无序列表示未知或采集未就绪。",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "up{job=\"oryxjs\",environment=\"$environment\"}",
+          "legendFormat": "up"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "未知（无序列）",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": { "text": "DOWN (0)", "color": "red", "index": 0 },
+                "1": { "text": "UP (1)", "color": "green", "index": 1 }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "background",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "抓取耗时（scrape_duration_seconds）",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 5, "w": 10, "x": 6, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "scrape_duration_seconds{job=\"oryxjs\",environment=\"$environment\"}",
+          "legendFormat": "scrape duration"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "无采集数据",
+          "custom": { "spanNulls": false }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "进程运行时间（重启后归零附近）",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 5, "w": 8, "x": 16, "y": 0 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "time() - process_start_time_seconds{job=\"oryxjs\",environment=\"$environment\"}",
+          "legendFormat": "uptime"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "dtdurations",
+          "noValue": "无数据"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "colorMode": "value",
+        "graphMode": "none"
+      }
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "Web 进程 CPU 使用率（核，5m 均值，不代表整机负载）",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 5 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "rate(process_cpu_seconds_total{job=\"oryxjs\",environment=\"$environment\"}[5m])",
+          "legendFormat": "cpu cores"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "样本不足或数据中断",
+          "custom": { "spanNulls": false }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Web 进程内存：RSS 与已用堆（不可相加）",
+      "description": "RSS（process_resident_memory_bytes）包含 V8 堆、原生扩展与缓冲区，与 nodejs_heap_size_used_bytes 不可堆叠相加。",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 5 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "process_resident_memory_bytes{job=\"oryxjs\",environment=\"$environment\"}",
+          "legendFormat": "RSS (Resident)"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "nodejs_heap_size_used_bytes{job=\"oryxjs\",environment=\"$environment\"}",
+          "legendFormat": "Heap Used"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "bytes",
+          "min": 0,
+          "noValue": "无数据",
+          "custom": {
+            "spanNulls": false,
+            "stacking": { "group": "A", "mode": "none" }
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "事件循环延迟（nodejs_eventloop_lag_seconds）",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 12 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "nodejs_eventloop_lag_seconds{job=\"oryxjs\",environment=\"$environment\"}",
+          "legendFormat": "eventloop lag"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "无数据",
+          "custom": { "spanNulls": false }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "GC 耗时（按类型，5m 窗口每秒累计耗时）",
+      "description": "进程启动初期尚未观测到对应 GC 类型时允许无数据。",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 12 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "sum by (kind) (rate(nodejs_gc_duration_seconds_sum{job=\"oryxjs\",environment=\"$environment\"}[5m]))",
+          "legendFormat": "{{kind}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "尚未观测到 GC",
+          "custom": { "spanNulls": false }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "HTTP 接口 QPS（已完成响应，按接口，5m 窗口）",
+      "description": "仅统计白名单 API 完成响应（1xx–5xx）；异常与中断在下方单独展示。与日志看板总量口径不同，不直接对账。",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 19 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "sum by (route) (rate(oryxjs_http_requests_total{job=\"oryxjs\",environment=\"$environment\",route=~\"${route:regex}\",outcome=~\"[1-5]xx\"}[5m]))",
+          "legendFormat": "{{route}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "noValue": "无流量",
+          "custom": { "spanNulls": false }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "HTTP 响应耗时 P50 / P95 / P99（按接口，5m 桶估算）",
+      "description": "基于直方图桶估算（仅含完整响应）；低流量时请结合左侧 QPS 并跳转日志看板核对单次 durationMs。",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 19 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "histogram_quantile(0.50, sum by (le, route) (rate(oryxjs_http_request_duration_seconds_bucket{job=\"oryxjs\",environment=\"$environment\",route=~\"${route:regex}\"}[5m])))",
+          "legendFormat": "P50 {{route}}"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "histogram_quantile(0.95, sum by (le, route) (rate(oryxjs_http_request_duration_seconds_bucket{job=\"oryxjs\",environment=\"$environment\",route=~\"${route:regex}\"}[5m])))",
+          "legendFormat": "P95 {{route}}"
+        },
+        {
+          "refId": "C",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "histogram_quantile(0.99, sum by (le, route) (rate(oryxjs_http_request_duration_seconds_bucket{job=\"oryxjs\",environment=\"$environment\",route=~\"${route:regex}\"}[5m])))",
+          "legendFormat": "P99 {{route}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "noValue": "样本不足或无流量",
+          "custom": { "spanNulls": false }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "HTTP 4xx 错误率（占已完成响应比例，按接口）",
+      "description": "有流量无 4xx 时显示 0%；零流量不补零，提示无流量。",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 26 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "(sum by (route) (rate(oryxjs_http_requests_total{job=\"oryxjs\",environment=\"$environment\",route=~\"${route:regex}\",outcome=\"4xx\"}[5m])) or 0 * sum by (route) (rate(oryxjs_http_requests_total{job=\"oryxjs\",environment=\"$environment\",route=~\"${route:regex}\",outcome=~\"[1-5]xx\"}[5m]))) / (sum by (route) (rate(oryxjs_http_requests_total{job=\"oryxjs\",environment=\"$environment\",route=~\"${route:regex}\",outcome=~\"[1-5]xx\"}[5m])) > 0)",
+          "legendFormat": "4xx {{route}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "noValue": "无流量",
+          "custom": { "spanNulls": false }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "HTTP 5xx 错误率（占已完成响应比例，按接口）",
+      "description": "有流量无 5xx 时显示 0%；零流量不补零，提示无流量。",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 26 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "(sum by (route) (rate(oryxjs_http_requests_total{job=\"oryxjs\",environment=\"$environment\",route=~\"${route:regex}\",outcome=\"5xx\"}[5m])) or 0 * sum by (route) (rate(oryxjs_http_requests_total{job=\"oryxjs\",environment=\"$environment\",route=~\"${route:regex}\",outcome=~\"[1-5]xx\"}[5m]))) / (sum by (route) (rate(oryxjs_http_requests_total{job=\"oryxjs\",environment=\"$environment\",route=~\"${route:regex}\",outcome=~\"[1-5]xx\"}[5m])) > 0)",
+          "legendFormat": "5xx {{route}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 1,
+          "noValue": "无流量",
+          "custom": { "spanNulls": false }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 12,
+      "type": "timeseries",
+      "title": "HTTP 并发请求数（抓取时刻 In-Flight，按接口）",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 33 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "oryxjs_http_requests_in_flight{job=\"oryxjs\",environment=\"$environment\",route=~\"${route:regex}\"}",
+          "legendFormat": "{{route}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "noValue": "无数据",
+          "custom": { "spanNulls": false }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "HTTP 请求异常与中断速率（exception / aborted，按接口）",
+      "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 33 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "oryxjs-prometheus" },
+          "expr": "sum by (route, outcome) (rate(oryxjs_http_requests_total{job=\"oryxjs\",environment=\"$environment\",route=~\"${route:regex}\",outcome=~\"exception|aborted\"}[5m]))",
+          "legendFormat": "{{route}} ({{outcome}})"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "noValue": "无异常/中断",
+          "custom": { "spanNulls": false }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": { "displayMode": "list", "placement": "bottom" }
+      }
+    }
+  ]
+}

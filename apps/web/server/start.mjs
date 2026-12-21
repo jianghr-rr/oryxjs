@@ -5,6 +5,7 @@ import { disconnectDb } from "@oryxjs/storage";
 import { serve } from "srvx/node";
 import { staticMiddleware } from "srvx/static";
 import { createSrvxRequestLogger } from "./http-logging.mjs";
+import { createHttpMetricsObserver } from "./http-metrics.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const appRoot = resolve(here, "..");
@@ -36,7 +37,8 @@ if (typeof fetchHandler !== "function") {
   );
 }
 
-const requestLoggerMiddleware = createSrvxRequestLogger({ logger });
+const metricsObserver = createHttpMetricsObserver({ logger });
+const requestLoggerMiddleware = createSrvxRequestLogger({ logger, metricsObserver });
 
 const clientDir = resolve(appRoot, "dist/client");
 const immutableAssetsMiddleware = staticMiddleware({
