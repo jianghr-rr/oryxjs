@@ -123,7 +123,9 @@ services:
     networks:
       - logs-internal
       - grafana-access
-    mem_limit: 256m
+    # 首次初始化会加载插件和迁移数据；256m 在生产主机触发了频繁换页。
+    mem_limit: 448m
+    memswap_limit: 512m
     cpus: 0.50
     logging:
       driver: json-file

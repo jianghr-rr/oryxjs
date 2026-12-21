@@ -1,6 +1,6 @@
 # 腾讯云单机日志平台：Grafana、Loki 与 Alloy
 
-> 2026-12-21 · L5 独立日志栈已通过[本地隔离演练](../specs/017-logging-platform/quickstart.md#l5-results)（Clarify 已定：Q1 内置受限只读代理、Q2 校验后原样保留 JSON 正文并依赖 L1 源头脱敏、Q3 同步交付最小只读看板）；**尚未完成生产接入，L6 生产操作仍待 L4 上线与单独授权**。承接[应用结构化日志设计](structured-logging-design.md)，与应用自身的日志改造分开交付。本文中的目录、端口、保留期与查询均为拟议配置。
+> 2026-12-21 · 已完成[本地隔离演练](../specs/017-logging-platform/quickstart.md#l5-results)和[生产接入与首次对照](../specs/017-logging-platform/quickstart.md#5-l6-生产验收记录)。下一次生产换版、容量校准与过期清理仍待验证。
 
 ## 1. 目标与边界
 
@@ -13,18 +13,19 @@
 ```mermaid
 flowchart LR
     W[oryxjs · Pino JSON] -->|stdout / stderr| D[Docker 日志]
-    D -->|仅选定容器| A[Alloy · 发现和过滤]
+    D --> P[只读代理]
+    P -->|仅选定容器| A[Alloy · 发现和过滤]
     A -->|批量写入| L[Loki · 单进程]
     L --> S[(持久卷 · 索引和日志块)]
     U[浏览器] -->|SSH 隧道| G[Grafana · Explore 和看板]
     G -->|LogQL| L
 ```
 
-三个组件作为独立 Compose 项目 `oryxjs-logs` 运行。应用仍由现有流水线管理，无需加入日志网络或配置写入地址。后续拟将非敏感配置放在仓库 `deploy/observability/`，单独同步到服务器 `/opt/oryxjs/observability/`。
+四个组件作为独立 Compose 项目 `oryxjs-logs` 运行。应用仍由现有流水线管理，无需加入日志网络或配置写入地址。非敏感配置位于仓库 `deploy/observability/`，单独同步到服务器 `/opt/oryxjs/observability/`。
 
-| 拟交付文件 | 作用 | 持久化 |
+| 配置文件 | 作用 | 持久化 |
 | --- | --- | --- |
-| `compose.yaml` | 固定三个镜像版本和摘要，定义专用网络、具名卷、重启策略、资源与自身日志轮转上限 | 卷名与项目名固定，独立于 Web 发布 |
+| `compose.yaml` | 固定四个镜像版本和摘要，定义专用网络、具名卷、重启策略、资源与自身日志轮转上限 | 卷名与项目名固定，独立于 Web 发布 |
 | `config.alloy` | 发现容器、筛选、检查日志格式、写入 Loki | `--storage.path=/var/lib/alloy/data` 对应持久卷，保存读取位置 |
 | `loki.yaml` | 单进程模式、本地磁盘、过期清理 | 将数据根目录、WAL、索引、日志块、Compactor 工作目录放在 `/loki` 持久卷 |
 | `grafana/provisioning/`、`grafana/dashboards/` | 自动配置 Loki 数据源和看板，固定数据源 UID 为 `oryxjs-loki` | `/var/lib/grafana` 持久卷保存账户、偏好和其他状态 |
@@ -116,9 +117,9 @@ sum(count_over_time({service_name="oryxjs-web", environment="production"}
 
 沿用[腾讯云单机部署](Deployment.md)和现有 stdout。应用不引入 Loki SDK，不同步等待日志网络写入。先用 Explore 跑通排查流程，再加看板。保留现有 Docker 命令作为本地排障入口。此前腾讯云部署设计将监控栈排除在首期之外，本方案是独立的后续选项。
 
-## 9. 实施前核对
+## 9. 主机核对
 
-以下是建议值，尚未核实目标主机：可用内存和磁盘、Docker 日志驱动、端口 3030 占用、Docker API 授权方案、三个镜像的固定版本及兼容性。它们影响实际部署；7 天保留期需按实测日志量复核。
+初次部署已核对：可用内存和磁盘、Docker 日志驱动、端口 3030 占用、Docker API 授权方案、四个镜像的固定版本及兼容性。它们影响实际部署；7 天保留期需按实测日志量复核。
 
 ## 10. 交付与验收计划
 
@@ -129,7 +130,7 @@ sum(count_over_time({service_name="oryxjs-web", environment="production"}
 3. **真实查询**：发起带唯一 ID 的 ping 和未登录 me 请求，分别查 200、401。交叉核对 Docker 原始行与 Grafana 时间范围。替换应用容器后，检查旧 ID 仍可查，新 ID 能自动出现。
 4. **故障恢复**：在隔离环境重启三个日志服务，验证历史、账户和读取位置；模拟采集中断，记录补读、丢失和重复情况。确认 Web 独立可用。达到保留期后检查过期删除和磁盘回收。
 
-以上为设计，尚未生成部署配置或在云主机验收。
+实际配置见 [deploy/observability](../deploy/observability/)，服务器参数和验收状态见 [L6 记录](../specs/017-logging-platform/quickstart.md#5-l6-生产验收记录)。
 
 ### 官方参考
 
