@@ -2,7 +2,7 @@
 
 **Input**: [`spec.md`](spec.md)、[`plan.md`](plan.md)、[`research.md`](research.md)、[`data-model.md`](data-model.md)、[`contracts/observability-platform-contract.md`](contracts/observability-platform-contract.md)、[`quickstart.md`](quickstart.md)\
 **Branch**: `codex/docs-web-init`（沿用当前分支，不自动切分支）\
-**Prerequisites**: L1+L2 已提交（`7ba1b9d`）；L4（[`specs/016-logging-deployment/`](../016-logging-deployment/spec.md)）已完成本地评审并提交（`fd9eb33`），未上线生产——**不阻断 L5 离线配置与隔离演练，但硬阻断 L6 生产接入**。
+**Prerequisites**: L1+L2 已提交（`7ba1b9d`）；L4（[`specs/016-logging-deployment/`](../016-logging-deployment/spec.md)）已在 `sha-b080acf` 上线，L6 首次对照结果见 [Quickstart §5](quickstart.md#5-l6-生产验收记录)。
 
 > **执行纪律**：本文件**全部 31 项任务初始均为 `[ ]` 未勾选状态，禁止提前勾选**。若执行环境无可用 Docker daemon，Phase 6（`T016`–`T022`）必须保持 `[ ]` 并标注“待容器实测”。Phase 8（`T025`–`T031`）为 L6 真实生产步骤，**未经用户单独授权严禁执行**。
 
@@ -126,9 +126,9 @@
 
 **Goal**: 在获得单独生产授权且 L4 收口上线、L5 隔离演练通过后，按步完成生产接入与长期观察核验。**未获授权前本阶段全部严禁执行与勾选**。
 
-- [ ] T025 [US5] `L6-PRE` 执行生产只读预检（前置：L4 已收口上线 + L5 隔离演练通过 + **单独生产授权**）：在腾讯云主机只读采集 `free -h`、`df -h`、Web 构建峰值 `docker stats --no-stream`、Docker 日志驱动与 `/etc/docker/daemon.json` 覆写、建议端口 `3030` 占用、同机多应用隔离边界及镜像架构兼容；确认采集起点为已完成源头脱敏验收的 L4 新 Web 容器，并登记至 `quickstart.md` §5。**验收**：全部硬门禁满足且记录完整脱敏摘要。
-- [ ] T026 [US5] `L6-DEPLOY` 授权部署独立日志平台至 `/opt/oryxjs/observability/`（依赖 `T025` + **单独生产授权**）：独立同步 `deploy/observability/`，以 `umask 077 && chmod 600` 生成 `/opt/oryxjs/observability/.env`（不写入仓库），启动 `oryxjs-logs`，核对仅 `127.0.0.1:3030` 监听、Loki `/ready`、数据源 `oryxjs-loki` 正常、Alloy 仅发现 `^/oryxjs$`，通过 SSH 隧道登录创建 Viewer 日常只读账户。**验收**：4 服务健康、零公网管理端口、只读账户可用。
-- [ ] T027 [US5] `L6-CROSSCHECK` 首次接入交叉对照（依赖 `T026`）：发起带唯一 `x-trace-id` 的 200 `ping` 与 401 `me` 请求，核对 `docker logs` 原始行与 Grafana Explore 的时间窗口、ID、状态码、耗时一致并登记脱敏结论至 `quickstart.md` §5。**验收**：两条请求均精确命中且关键字段完全一致。
+- [x] T025 [US5] `L6-PRE` 执行生产只读预检（前置：L4 已收口上线 + L5 隔离演练通过 + **单独生产授权**）：在腾讯云主机只读采集 `free -h`、`df -h`、Web 构建峰值 `docker stats --no-stream`、Docker 日志驱动与 `/etc/docker/daemon.json` 覆写、建议端口 `3030` 占用、同机多应用隔离边界及镜像架构兼容；确认采集起点为已完成源头脱敏验收的 L4 新 Web 容器，并登记至 `quickstart.md` §5。**验收**：全部硬门禁满足且记录完整脱敏摘要。
+- [x] T026 [US5] `L6-DEPLOY` 授权部署独立日志平台至 `/opt/oryxjs/observability/`（依赖 `T025` + **单独生产授权**）：独立同步 `deploy/observability/`，以 `umask 077 && chmod 600` 生成 `/opt/oryxjs/observability/.env`（不写入仓库），启动 `oryxjs-logs`，核对仅 `127.0.0.1:3030` 监听、Loki `/ready`、数据源 `oryxjs-loki` 正常、Alloy 仅发现 `^/oryxjs$`，通过 SSH 隧道登录创建 Viewer 日常只读账户。**验收**：4 服务健康、零公网管理端口、只读账户可用。
+- [x] T027 [US5] `L6-CROSSCHECK` 首次接入交叉对照（依赖 `T026`）：发起带唯一 `x-trace-id` 的 200 `ping` 与 401 `me` 请求，核对 `docker logs` 原始行与 Grafana Explore 的时间窗口、ID、状态码、耗时一致并登记脱敏结论至 `quickstart.md` §5。**验收**：两条请求均精确命中且关键字段完全一致。
 - [ ] T028 [US5] `L6-RELEASE` 下一次真实发布跨版本复核（依赖 `T027` + 实际发生下一次生产发布）：记录发布前旧版本 ID 与发布后新版本 ID，在 Grafana 验证两者仍可检索且可按 `release` 分别过滤。**验收**：新旧 ID 均可查、版本归属准确（未发生发布前严禁勾选）。
 - [ ] T029 [US5] `L6-CAPACITY` 24–72 小时容量校准（依赖 `T027` + 满 24–72 小时观察期）：实测 `/loki` 日均磁盘增量，按“日均增量 × 保留天数 + WAL + 压缩临时空间 + Docker 轮转 + 构建余量”校准 7 天建议保留期并登记结论。**验收**：给出维持或下调 `retention_period` 的量化依据（未满观察期严禁勾选）。
 - [ ] T030 [US5] `L6-EXPIRY` 7 天保留期届满清理核对（依赖 `T029` + 满 `168h + 2h(delete_delay) + compaction 周期`）：核查 Compactor 异步删除运行日志与 `/loki` 磁盘回收趋势，确认无持续报错或索引损坏。**验收**：过期数据按策略回收且查询正常（未届满前严禁勾选）。
@@ -207,4 +207,4 @@ Phase 1 Setup (T001, T002)
   1. `socket-proxy` 长连接与 Alloy 偶发 `unexpected EOF`（已强制 `Alloy >= v1.21.0` 规避 60s 断流缺陷，`T020` 重点复核）；
   2. `Q2 Option B` 不裁剪合规 JSON 字段，源头脱敏验收与 `T025`/`T031` 回滚前核查是关键防线；
   3. 本机已运行隔离容器，详见[实测记录](quickstart.md#l5-results)；T020 覆盖隔离环境中的合成服务；
-  4. L4（`016`）已提交，未上线，不得跳步进入 L6（`T025`–`T031`）。
+  4. L4（`016`）已上线，L6 的后续换版、容量、过期与回退验收仍须等待对应窗口。

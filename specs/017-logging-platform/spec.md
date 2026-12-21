@@ -3,7 +3,7 @@
 **Feature Branch**: `codex/docs-web-init`（沿用当前分支，不自动切分支）\
 **Feature Dir**: `specs/017-logging-platform`\
 **Created**: 2026-12-21\
-**Status**: L5 已完成本地隔离演练与评审，L6 生产接入待授权\
+**Status**: L5 已完成，L6 已上线并完成首次对照，后续验收见 [Quickstart §5](quickstart.md#5-l6-生产验收记录)\
 **Input**: [docs/logging-platform-design.md](../../docs/logging-platform-design.md) 全文；[docs/structured-logging-design.md](../../docs/structured-logging-design.md) §4、§7、§11（L5 / L6）；L4 发布与回滚约定（[`specs/016-logging-deployment/spec.md`](../016-logging-deployment/spec.md)、[`contracts/deployment-logging-contract.md`](../016-logging-deployment/contracts/deployment-logging-contract.md)、[`docs/Deployment.md`](../../docs/Deployment.md)、[`.github/workflows/deploy.yml`](../../.github/workflows/deploy.yml)）。
 
 **上游约束与链接引用（单一事实来源，不在此复制整份设计）**：
@@ -15,7 +15,7 @@
 - 应用结构化日志设计：[`docs/structured-logging-design.md`](../../docs/structured-logging-design.md)（公共字段与事件 §4、脱敏边界 §7、落地顺序与停止条件 §11 L5/L6）
 - 前置阶段规格与样本：
   - L1 + L2：[`specs/014-structured-logging/spec.md`](../014-structured-logging/spec.md)（已提交于 `7ba1b9d`）及脱敏查询样本 [`specs/014-structured-logging/fixtures/mixed-query-sample.log`](../014-structured-logging/fixtures/mixed-query-sample.log)
-  - L4：[`specs/016-logging-deployment/spec.md`](../016-logging-deployment/spec.md) 与 [`contracts/deployment-logging-contract.md`](../016-logging-deployment/contracts/deployment-logging-contract.md)（已提交于 `fd9eb33`，未上线）
+  - L4：[`specs/016-logging-deployment/spec.md`](../016-logging-deployment/spec.md) 与 [`contracts/deployment-logging-contract.md`](../016-logging-deployment/contracts/deployment-logging-contract.md)（已随 `sha-b080acf` 上线）
 
 > **阶段分层与需求状态标注**：
 > - **已确认需求**：源自上述设计文档、宪章与用户指令的确定性约束（见 FR-001–FR-002、FR-004–FR-009、FR-011–FR-012、FR-014–FR-016）。
@@ -196,7 +196,7 @@
 ### Dependencies（前置依赖）
 
 - **L1 + L2 已就绪（`7ba1b9d`）**：公共日志字段、源头脱敏、`magic_link_dev_preview` 开发隔离及基础查询样本 [`mixed-query-sample.log`](../014-structured-logging/fixtures/mixed-query-sample.log) 已入库；样本目前缺少 `release`、非目标进程与 `magic_link_dev_preview` 负样本，L5 需补充纯合成测试样本。
-- **L4 状态（[`specs/016-logging-deployment/`](../016-logging-deployment/spec.md)）**：本地 `T001`–`T019` 已完成，尚未上线。**真实换版与 L6 生产接入强依赖 L4 完成收口与上线**。
+- **L4 状态（[`specs/016-logging-deployment/`](../016-logging-deployment/spec.md)）**：`T001`–`T019` 已完成，已上线。**真实换版与 L6 生产接入强依赖 L4 完成收口与上线**。
 - **本地容器运行时差异**：开发机存在 `/usr/local/bin/docker`（`28.3.2`）与独立 `/usr/local/bin/docker-compose`（`v2.38.2-desktop.1`），本次隔离演练已核实 Docker daemon 与 `docker compose` 插件可用。
 - **L6 外部前置核实**：目标腾讯云主机资源（内存/Swap/磁盘/构建峰值）、Docker 日志驱动与 `/etc/docker/daemon.json` 覆写、建议端口 `3030` 占用、同机多应用隔离及受限代理运行权限、各组件镜像（Grafana/Loki/Alloy/代理）固定版本及摘要架构兼容性、7 天建议保留期的实测容量校准均须在 L6 前置核实阶段确认。
 

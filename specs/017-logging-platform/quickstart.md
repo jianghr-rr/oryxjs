@@ -114,14 +114,21 @@ Docker Desktop 28.3.2、Compose 2.38.2、Linux arm64，使用 Compose 锁定的�
 
 ---
 
-## 5. L6 生产验收记录模板（当前全部为待授权 / 待实测）
+## 5. L6 生产验收记录
 
-| gateId          | 验收项                                                                                                                                           | 状态                    | 实测依据与记录要求                                     |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- | ------------------------------------------------------ |
-| `L6-PRE`        | 主机前置核查（`free -h`、`df -h`、构建峰值 `docker stats`、`/etc/docker/daemon.json`、`3030` 占用、同机多应用隔离、镜像架构、L4 脱敏新容器就绪） | `pending_authorization` | 需附实机余量与“采集起点为已过脱敏验收的新 L4 容器”确认 |
-| `L6-DEPLOY`     | 独立部署 `/opt/oryxjs/observability/`，核对仅 `127.0.0.1:3030` 映射、Loki 就绪、数据源 `oryxjs-loki` 正常、Alloy 仅发现 `/oryxjs`                | `pending_authorization` | 需附 `docker compose ps` 与端口检查脱敏摘要            |
-| `L6-CROSSCHECK` | 首次接入交叉核对：带唯一 `x-trace-id` 请求 200 `ping` 与 401 `me`，对照 `docker logs` 与 Grafana Explore                                         | `pending_authorization` | 需附两个 ID、时间窗口、状态与耗时一致结论              |
-| `L6-RELEASE`    | 下一次真实发布复核：发布后旧版与新版请求 ID 均可在 Grafana 检索并按 `release` 区分                                                               | `pending_window`        | 未发生真实发布前严禁标记通过                           |
-| `L6-CAPACITY`   | 24–72 小时容量校准：实测日均增量 × 7 天 + WAL + 压缩临时空间 + Docker 轮转 + 构建余量                                                            | `pending_window`        | 据实测结果确认维持或下调 `retention_period`            |
-| `L6-EXPIRY`     | 7 天保留期届满核对：在 `168h + 2h(delete_delay) + compaction 周期` 后检查 Compactor 异步删除日志与 `/loki` 磁盘回收                              | `pending_window`        | 未届满前严禁标记通过                                   |
-| `L6-ROLLBACK`   | 暂停采集与回退核对（保留卷与读取位置、记录缺口时段、Web 独立可用）                                                                               | `pending_window`        | 按需实测或结合异常事件登记                             |
+2026-12-21，以下时间为 UTC。[Web 发布记录](https://github.com/jianghr-rr/oryxjs/actions/runs/50727226023)对应版本 `sha-b080acf`。平台从该版本的新容器开始采集，未导入旧容器历史。
+
+- **04:21–04:23 前置检查**：主机为 linux/amd64、2 核，内存 3674 MiB、Swap 2047 MiB；构建期间抽样可用内存最低 1130 MiB，并非连续峰值监测。Docker 26.1.4，使用 `docker compose` 2.27.1。新容器为 healthy，`json-file` 20m × 5、停机 15 秒，覆盖宿主默认的 10m × 3。接入前检查已有的 4 行 Web 日志，版本一致、未发现禁用预览事件或敏感顶层字段。
+- **04:23–04:27 部署**：四个镜像均核对摘要，只有 Grafana 绑定宿主 `127.0.0.1:3030`，匿名查询返回 401。代理网络只有代理和 Alloy；采集器不挂载原始 socket。同机其他应用未进入日志流。该隔离不限制代理对 Docker 元数据的只读访问范围，勿向其他容器开放代理。Loki 就绪，数据源健康，Viewer 可查看 6 个面板。Grafana 初始化时 256 MiB 上限引发频繁换页，调整为内存 448 MiB、含 Swap 总计 512 MiB。
+- **04:27:29 首次对照**：`l6-ping-f4cf27f62427` 返回 200（54.68 ms）；`l6-me-79588b487a27` 返回 401（58.96 ms）。响应头 ID 一致。两条访问和一条 API 诊断在 Docker 与 Grafana 查询中逐条相同。Loki 仅有 `service_name=oryxjs-web` 和 `environment=production` 两个流标签。
+- **04:27:44 容量基线**：卷已用空间（KiB）：Alloy 20、Loki 140、Grafana 13584；主机磁盘剩余约 20 GiB，可用内存 1314 MiB。后续应在 Web 构建时复核内存余量。容量和到期清理仍须按下表观察。
+
+| gateId          | 验收项                                                                                                                                           | 状态             | 实测依据与记录要求                          |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- | ------------------------------------------- |
+| `L6-PRE`        | 主机前置核查（`free -h`、`df -h`、构建峰值 `docker stats`、`/etc/docker/daemon.json`、`3030` 占用、同机多应用隔离、镜像架构、L4 脱敏新容器就绪） | `passed`         | 见前置检查，04:21–04:23                     |
+| `L6-DEPLOY`     | 独立部署 `/opt/oryxjs/observability/`，核对仅 `127.0.0.1:3030` 映射、Loki 就绪、数据源 `oryxjs-loki` 正常、Alloy 仅发现 `/oryxjs`                | `passed`         | 见部署记录，04:23–04:27                     |
+| `L6-CROSSCHECK` | 首次接入交叉核对：带唯一 `x-trace-id` 请求 200 `ping` 与 401 `me`，对照 `docker logs` 与 Grafana Explore                                         | `passed`         | 见首次对照，04:27:29                        |
+| `L6-RELEASE`    | 下一次真实发布复核：发布后旧版与新版请求 ID 均可在 Grafana 检索并按 `release` 区分                                                               | `pending_window` | 未发生真实发布前严禁标记通过                |
+| `L6-CAPACITY`   | 24–72 小时容量校准：实测日均增量 × 7 天 + WAL + 压缩临时空间 + Docker 轮转 + 构建余量                                                            | `pending_window` | 据实测结果确认维持或下调 `retention_period` |
+| `L6-EXPIRY`     | 7 天保留期届满核对：在 `168h + 2h(delete_delay) + compaction 周期` 后检查 Compactor 异步删除日志与 `/loki` 磁盘回收                              | `pending_window` | 未届满前严禁标记通过                        |
+| `L6-ROLLBACK`   | 暂停采集与回退核对（保留卷与读取位置、记录缺口时段、Web 独立可用）                                                                               | `pending_window` | 按需实测或结合异常事件登记                  |
